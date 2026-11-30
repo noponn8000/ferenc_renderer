@@ -125,6 +125,9 @@ float f = -100.0f;
 #define SHADOW_WIDTH 1024
 #define SHADOW_HEIGHT 1024
 
+// 1/(2.2)
+#define INV_GAMMA 0.456
+
 typedef struct {
     mat4 lightProjection;
     const float* shadowMap;
@@ -161,7 +164,12 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
     vec3 ambient = vec3scale(u->albedo, u->ambient);
     vec3 rgb = vec3add(ambient, vec3scale(vec3sub(full, ambient), lit));
 
-    return FR_RGBAToAGBR8888(rgb.x * 255, rgb.y * 255, rgb.z * 255, 255);
+    return FR_RGBAToAGBR8888(
+        powf(rgb.x, INV_GAMMA) * 255, 
+        powf(rgb.y, INV_GAMMA) * 255,
+        powf(rgb.z, INV_GAMMA) * 255,
+        255
+    );
 }
 
 float MyPreFrame(void* self) {
