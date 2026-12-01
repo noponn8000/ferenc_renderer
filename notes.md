@@ -1,0 +1,3 @@
+- Anti-aliasing: MSAA, take multiple subsamples per pixel and store depth buffer per subsample
+- culling: back-face for optimizitation, front-face for fixing artifacts in shadow mapping
+- PCF for smoothing the shadow texture

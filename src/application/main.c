@@ -43,20 +43,20 @@ BlinnPhongMaterial materials[N_MESHES] = {
     	// Shininess (phong exponent)
     	8.0,
     	// Ambient
-    	0.1
+    	0.05
     	
 	},
 	{
     	{ 0.32, 0.19, 0.72 },
     	{ 0.9, 0.9, 0.9 },
     	2.0,
-    	0.2
+    	0.05
 	},
 	{
     	{ 0.71, 0.18, 0.18 },
     	{ 0.9, 0.9, 0.9 },
     	16.0,
-    	0.1
+    	0.05
 	}
 };
 
@@ -90,6 +90,7 @@ bool perspective = true;
 bool drawWireframe = false;
 bool drawNormals = false;
 bool drawShadows = false;
+bool cullFront = false;
 
 float lightRadius;
 
@@ -155,8 +156,16 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
 
         float bias = fmaxf(u->shadowBias * (1.0f - ndotl), u->shadowBias * 0.1f);
         float fragDepth = lp.z + bias;
-                float occlusionDepth = FR_SampleDepth(u->shadowMap, SHADOW_WIDTH, SHADOW_HEIGHT, floorf(lp.x), floorf(lp.y));
-                lit = (fragDepth < occlusionDepth) ? 0.0f : 1.0f;
+
+		// Apply percentage-closer filtering
+        for (int y = -1; y <= 1; y++) {
+            for (int x = -1; x <= 1; x++) {
+                float occlusionDepth = FR_SampleDepth(u->shadowMap, SHADOW_WIDTH, SHADOW_HEIGHT, floorf(lp.x) + x, floorf(lp.y) + y);
+                lit += (fragDepth < occlusionDepth) ? 0.0f : 1.0f;
+            }
+        }
+
+        lit /= 9.0;
     }
 
     vec3 full = blinn_phong(worldPos, u->lightDirection, u->eyePosition,
@@ -234,7 +243,7 @@ float MyPreFrame(void* self) {
 	// Struct that holds uniforms to pass into fragment shader
 	BlinnPhongUniforms uniforms = {
 		.lightProjection = lightProjection,
-		.shadowBias = 0.1,
+		.shadowBias = cullFront ? 0.005 : 0.02,
 		.shadowMap = sb,
 		.lightDirection = lightDirection,
 		.eyePosition = e,
@@ -256,6 +265,16 @@ float MyPreFrame(void* self) {
                 p = mat4vec4mul(m_model, p);
                 q = mat4vec4mul(m_model, q);
                 r = mat4vec4mul(m_model, r);
+
+				if (cullFront) {
+                    vec3 faceNormal = vec3cross(
+                        vec3sub((vec3) { vec3dc(q) }, (vec3) { vec3dc(p) }), vec3sub((vec3) { vec3dc(r) }, (vec3) { vec3dc(p) })
+                    );
+                    // Cull front - skip this triangle if it faces towards the light
+                    if (vec3dot(faceNormal, lightDirection) >= 0.0f) {
+        				continue;
+                    }
+				}
 
                 // To light space
                 p = mat4vec4mul(lightProjection, p);
@@ -289,6 +308,16 @@ float MyPreFrame(void* self) {
             p = mat4vec4mul(m_model, p);
             q = mat4vec4mul(m_model, q);
             r = mat4vec4mul(m_model, r);
+
+            vec3 faceNormal = vec3cross(
+                vec3sub((vec3) { vec3dc(q) }, (vec3) { vec3dc(p) }), vec3sub((vec3) { vec3dc(r) }, (vec3) { vec3dc(p) })
+            );
+            vec3 toCamera = vec3sub(e, (vec3) { vec3dc(p) });
+            // Cull back - skip this triangle if it faces away from the camera
+            if (vec3dot(faceNormal, toCamera) <= 0.0f) {
+				continue;
+            }
+
 
 			// Get the normals and normalize them
             vec4 n0 = vec4dir(mat4vec4mul(m_model, (vec4){ vec3dc(mesh.normals[mesh.tri_normals[i]]), 0.0f }));
@@ -429,6 +458,8 @@ void MyPostFrame(void* self, RenderContext rctx, AudioContext actx) {
                 drawNormals = !drawNormals;
             } else if (engine->input.events[i].key == 's') {
                 drawShadows = !drawShadows;
+            } else if (engine->input.events[i].key == 'f') {
+                cullFront = !cullFront;
             }
         }
     }
