@@ -529,7 +529,7 @@ int main(void) {
         exit(1);
     }
 
-	FILE *file = fopen("res/teapot.obj", "r");
+	FILE *file = fopen("res/cow.obj", "r");
 	if (file == NULL) {
     	exit(1);
 	}
@@ -540,7 +540,7 @@ int main(void) {
 	meshes[1] = FO_LoadObj(file);
 	fclose(file);
 
-	file = fopen("res/monkey.obj", "r");
+	file = fopen("res/stanford-bunny.obj", "r");
 	if (file == NULL) {
     	exit(1);
 	}
