@@ -1,9 +1,7 @@
 #include "render.h"
-#include <stdio.h>
 #include <math.h>
 #include <stdlib.h>
 
-#include <math/fmath.h>
 #include <string.h>
 
 #define PI 3.14159265
@@ -349,137 +347,6 @@ uint32_t FR_BlendColor(uint32_t c0, uint32_t c1, uint32_t c2, float alpha, float
 	return FR_RGBAToAGBR8888(r, g, b, a);
 }
 
-void FR_DrawTriangle2DVC(uint32_t* pixels, uint16_t canvas_w, uint16_t canvas_h, float x0, float y0, float x1, float y1, float x2, float y2, uint32_t c0, uint32_t c1, uint32_t c2) {
-    int xmin = floor(fmin(fmin(x0, x1), x2));
-    int ymin = floor(fmin(fmin(y0, y1), y2));
-    int xmax = ceil(fmax(fmax(x0, x1), x2));
-    int ymax = ceil(fmax(fmax(y0, y1), y2));
-
-	vec2 m01 = {
-    	y0 - y1,
-    	x1 - x0
-	};
-	vec2 m12 = {
-    	y1 - y2,
-    	x2 - x1
-	};
-	vec2 m20 = {
-    	y2 - y0,
-    	x0 - x2
-	};
-
-   	float alphaden = (m12.x * x0 + m12.y * y0 + x1 * y2 - x2 * y1);
-   	float betaden = (m20.x * x1 + m20.y * y1 + x2 * y0 - x0 * y2);
-   	float gammaden = (m01.x * x2 + m01.y * y2 + x0 * y1 - x1 * y0);
-
-   	if (alphaden == 0.0f) return;
-
-   	float alpha = (m12.x * xmin + m12.y * ymin + x1 * y2 - x2 * y1) / alphaden;
-   	float beta = (m20.x * xmin + m20.y * ymin + x2 * y0 - x0 * y2) / betaden;
-   	float gamma = (m01.x * xmin + m01.y * ymin + x0 * y1 - x1 * y0) / gammaden;
-
-   	float dxgamma = m01.x / gammaden;
-    float dxalpha = m12.x / alphaden;
-    float dxbeta = m20.x / betaden;
-
-   	float dygamma = m01.y / gammaden;
-    float dyalpha = m12.y / alphaden;
-    float dybeta = m20.y / betaden;
-
-   	for (int y = ymin; y <= ymax; y++) {
-       	float alpharow = alpha, gammarow = gamma, betarow = beta;
-       	for (int x = xmin; x <= xmax; x++) {
-           	if (alpha > 0 && beta > 0 && gamma > 0) {
-               	uint32_t color = FR_BlendColor(c0, c1, c2, alpha, beta, gamma);
-               	FR_DrawPoint(pixels, canvas_w, canvas_h, x, y, color);
-           	}
-           	gamma += dxgamma;
-           	alpha += dxalpha;
-           	beta += dxbeta;
-       	}
-       	gamma = gammarow + dygamma;
-       	alpha =  alpharow + dyalpha;
-       	beta = betarow + dybeta;
-   	}
-}
-
-void FR_DrawTriangle3DVC(uint32_t* pixels, float* depth_buffer, uint16_t canvas_w, uint16_t canvas_h,
-                         float x0, float y0, float z0, float w0,
-                         float x1, float y1, float z1, float w1,
-                         float x2, float y2, float z2, float w2,
-                         uint32_t c0, uint32_t c1, uint32_t c2
-                         ) {
-    int xmin = floor(fmin(fmin(x0, x1), x2));
-    int ymin = floor(fmin(fmin(y0, y1), y2));
-    int xmax = ceil(fmax(fmax(x0, x1), x2));
-    int ymax = ceil(fmax(fmax(y0, y1), y2));
-
-	vec2 m01 = {
-    	y0 - y1,
-    	x1 - x0
-	};
-	vec2 m12 = {
-    	y1 - y2,
-    	x2 - x1
-	};
-	vec2 m20 = {
-    	y2 - y0,
-    	x0 - x2
-	};
-
-   	float alphaden = (m12.x * x0 + m12.y * y0 + x1 * y2 - x2 * y1);
-   	float betaden = (m20.x * x1 + m20.y * y1 + x2 * y0 - x0 * y2);
-   	float gammaden = (m01.x * x2 + m01.y * y2 + x0 * y1 - x1 * y0);
-
-   	if (alphaden == 0.0f) return;
-
-   	float alpha = (m12.x * xmin + m12.y * ymin + x1 * y2 - x2 * y1) / alphaden;
-   	float beta = (m20.x * xmin + m20.y * ymin + x2 * y0 - x0 * y2) / betaden;
-   	float gamma = (m01.x * xmin + m01.y * ymin + x0 * y1 - x1 * y0) / gammaden;
-
-   	float dxgamma = m01.x / gammaden;
-    float dxalpha = m12.x / alphaden;
-    float dxbeta = m20.x / betaden;
-
-   	float dygamma = m01.y / gammaden;
-    float dyalpha = m12.y / alphaden;
-    float dybeta = m20.y / betaden;
-
-	uint8_t r0, g0, b0, a0;
-	uint8_t r1, g1, b1, a1;
-	uint8_t r2, g2, b2, a2;
-	FR_AGBR8888ToRGBA(c0, &r0, &g0, &b0, &a0);
-	FR_AGBR8888ToRGBA(c1, &r1, &g1, &b1, &a1);
-	FR_AGBR8888ToRGBA(c2, &r2, &g2, &b2, &a2);
-
-   	for (int y = ymin; y <= ymax; y++) {
-       	float alpharow = alpha, gammarow = gamma, betarow = beta;
-       	for (int x = xmin; x <= xmax; x++) {
-           	float z = z0 * alpha + z1 * beta + z2 * gamma;
-           	float depth = FR_SampleDepth(depth_buffer, canvas_w, canvas_h, x, y);
-           	float r = r0/w0 * alpha + r1/w1 * beta + r2/w2 * gamma;
-           	float g = g0/w0 * alpha + g1/w1 * beta + g2/w2 * gamma;
-           	float b = b0/w0 * alpha + b1/w1 * beta + b2/w2 * gamma;
-           	float a = a0/w0 * alpha + a1/w1 * beta + a2/w2 * gamma;
-           	r /= alpha/w0 + beta/w1 + gamma/w2;
-           	g /= alpha/w0 + beta/w1 + gamma/w2;
-           	b /= alpha/w0 + beta/w1 + gamma/w2;
-           	a /= alpha/w0 + beta/w1 + gamma/w2;
-           	if (z > depth && alpha > 0 && beta > 0 && gamma > 0) {
-               	uint32_t color = FR_RGBAToAGBR8888(r, g, b, a);
-               	FR_DrawPoint(pixels, canvas_w, canvas_h, x, y, color);
-               	FR_SetDepth(depth_buffer, canvas_w, canvas_h, x, y, z);
-           	}
-           	gamma += dxgamma;
-           	alpha += dxalpha;
-           	beta += dxbeta;
-       	}
-       	gamma = gammarow + dygamma;
-       	alpha =  alpharow + dyalpha;
-       	beta = betarow + dybeta;
-   	}
-}
-
 uint32_t FR_SampleNearest(uint32_t* tex, uint16_t tex_width, uint16_t tex_height, float u, float v) {
     if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) return 0;
 
@@ -487,132 +354,6 @@ uint32_t FR_SampleNearest(uint32_t* tex, uint16_t tex_width, uint16_t tex_height
     uint16_t y = v * tex_height;
 
     return tex[y * tex_width + x];
-}
-
-void FR_DrawTriangle3DUV(uint32_t* pixels, float* depth_buffer, uint16_t canvas_w, uint16_t canvas_h,
-                         float x0, float y0, float z0, float w0,
-                         float x1, float y1, float z1, float w1,
-                         float x2, float y2, float z2, float w2,
-                         float u0, float v0,
-                         float u1, float v1,
-                         float u2, float v2,
-                         uint32_t* tex, uint16_t tex_width, uint16_t tex_height,
-                         uint32_t (*sampler) (uint32_t*, uint16_t, uint16_t, float, float)
-                         ) {
-    int xmin = floor(fmin(fmin(x0, x1), x2));
-    int ymin = floor(fmin(fmin(y0, y1), y2));
-    int xmax = ceil(fmax(fmax(x0, x1), x2));
-    int ymax = ceil(fmax(fmax(y0, y1), y2));
-
-	vec2 m01 = {
-    	y0 - y1,
-    	x1 - x0
-	};
-	vec2 m12 = {
-    	y1 - y2,
-    	x2 - x1
-	};
-	vec2 m20 = {
-    	y2 - y0,
-    	x0 - x2
-	};
-
-   	float alphaden = (m12.x * x0 + m12.y * y0 + x1 * y2 - x2 * y1);
-   	float betaden = (m20.x * x1 + m20.y * y1 + x2 * y0 - x0 * y2);
-   	float gammaden = (m01.x * x2 + m01.y * y2 + x0 * y1 - x1 * y0);
-
-   	if (alphaden == 0.0f) return;
-
-   	float alpha = (m12.x * xmin + m12.y * ymin + x1 * y2 - x2 * y1) / alphaden;
-   	float beta = (m20.x * xmin + m20.y * ymin + x2 * y0 - x0 * y2) / betaden;
-   	float gamma = (m01.x * xmin + m01.y * ymin + x0 * y1 - x1 * y0) / gammaden;
-
-   	float dxgamma = m01.x / gammaden;
-    float dxalpha = m12.x / alphaden;
-    float dxbeta = m20.x / betaden;
-
-   	float dygamma = m01.y / gammaden;
-    float dyalpha = m12.y / alphaden;
-    float dybeta = m20.y / betaden;
-
-   	for (int y = ymin; y <= ymax; y++) {
-       	float alpharow = alpha, gammarow = gamma, betarow = beta;
-       	for (int x = xmin; x <= xmax; x++) {
-           	float z = z0 * alpha + z1 * beta + z2 * gamma;
-           	float depth = FR_SampleDepth(depth_buffer, canvas_w, canvas_h, x, y);
-           	if (z > depth && alpha > 0 && beta > 0 && gamma > 0) {
-               	// Interpolate over 1/w for perspective correct mapping
-               	float u = u0/w0 * alpha + u1/w1 * beta + u2/w2 * gamma;
-               	float v = v0/w0 * alpha + v1/w1 * beta + v2/w2 * gamma;
-               	u /= alpha/w0 + beta/w1 + gamma/w2;
-               	v /= alpha/w0 + beta/w1 + gamma/w2;
-
-               	uint32_t color = sampler(tex, tex_width, tex_height, u, v);
-               	FR_DrawPoint(pixels, canvas_w, canvas_h, x, y, color);
-               	FR_SetDepth(depth_buffer, canvas_w, canvas_h, x, y, z);
-           	}
-           	gamma += dxgamma;
-           	alpha += dxalpha;
-           	beta += dxbeta;
-       	}
-       	gamma = gammarow + dygamma;
-       	alpha =  alpharow + dyalpha;
-       	beta = betarow + dybeta;
-   	}
-}
-
-void FR_DrawTriangleDepth(float * depth_buffer, uint16_t canvas_w, uint16_t canvas_h,
-                          float x0, float y0, float z0,
-                          float x1, float y1, float z1,
-                          float x2, float y2, float z2
-                         ) {
-    int xmin = floor(fmin(fmin(x0, x1), x2));
-    int ymin = floor(fmin(fmin(y0, y1), y2));
-    int xmax = ceil(fmax(fmax(x0, x1), x2));
-    int ymax = ceil(fmax(fmax(y0, y1), y2));
-
-    // Don't consider off-screen points to reduce computation
-    if (xmin < 0) xmin = 0;
-    if (ymin < 0) ymin = 0;
-    if (xmax > canvas_w - 1) xmax = canvas_w - 1;
-    if (ymax > canvas_h - 1) ymax = canvas_h - 1;
-
-    vec2 m01 = { y0 - y1, x1 - x0 };
-    vec2 m12 = { y1 - y2, x2 - x1 };
-    vec2 m20 = { y2 - y0, x0 - x2 };
-
-    float alphaden = (m12.x * x0 + m12.y * y0 + x1 * y2 - x2 * y1);
-    float betaden  = (m20.x * x1 + m20.y * y1 + x2 * y0 - x0 * y2);
-    float gammaden = (m01.x * x2 + m01.y * y2 + x0 * y1 - x1 * y0);
-
-    if (alphaden == 0.0f) return;
-
-    float alpha = (m12.x * xmin + m12.y * ymin + x1 * y2 - x2 * y1) / alphaden;
-    float beta  = (m20.x * xmin + m20.y * ymin + x2 * y0 - x0 * y2) / betaden;
-    float gamma = (m01.x * xmin + m01.y * ymin + x0 * y1 - x1 * y0) / gammaden;
-
-    float dxalpha = m12.x / alphaden, dyalpha = m12.y / alphaden;
-    float dxbeta  = m20.x / betaden,  dybeta  = m20.y / betaden;
-    float dxgamma = m01.x / gammaden, dygamma = m01.y / gammaden;
-
-    for (int y = ymin; y <= ymax; y++) {
-        float alpharow = alpha, betarow = beta, gammarow = gamma;
-        for (int x = xmin; x <= xmax; x++) {
-            if (alpha >= 0 && beta >= 0 && gamma >= 0) {
-                float z = z0 * alpha + z1 * beta + z2 * gamma;
-                float depth = FR_SampleDepth(depth_buffer, canvas_w, canvas_h, x, y);
-                if (z > depth) {
-                    FR_SetDepth(depth_buffer, canvas_w, canvas_h, x, y, z);
-                }
-            }
-            alpha += dxalpha;
-            beta  += dxbeta;
-            gamma += dxgamma;
-        }
-        alpha = alpharow + dyalpha;
-        beta  = betarow  + dybeta;
-        gamma = gammarow + dygamma;
-    }
 }
 
 void FR_DrawTriangle3DFS(uint32_t* pixels, float* depth_buffer, uint16_t canvas_w, uint16_t canvas_h,
@@ -698,10 +439,61 @@ void FR_DrawTriangle3DFS(uint32_t* pixels, float* depth_buffer, uint16_t canvas_
     }
 }
 
+void FR_DrawTriangleDepth(float * depth_buffer, uint16_t canvas_w, uint16_t canvas_h,
+                          float x0, float y0, float z0,
+                          float x1, float y1, float z1,
+                          float x2, float y2, float z2
+                         ) {
+    int xmin = floor(fmin(fmin(x0, x1), x2));
+    int ymin = floor(fmin(fmin(y0, y1), y2));
+    int xmax = ceil(fmax(fmax(x0, x1), x2));
+    int ymax = ceil(fmax(fmax(y0, y1), y2));
+
+    if (xmin < 0) xmin = 0;
+    if (ymin < 0) ymin = 0;
+    if (xmax > canvas_w - 1) xmax = canvas_w - 1;
+    if (ymax > canvas_h - 1) ymax = canvas_h - 1;
+
+	const float detA = ((x0 - x2) * (y1 - y2) - (x1 - x2) * (y0 - y2));
+    if (detA == 0.0f) return;
+
+	const float invDetA = 1.0f/detA;
+
+	const float e0x = x0 - x2;
+	const float e0y = y0 - y2;
+	const float e1x = x1 - x2;
+	const float e1y = y1 - y2;
+
+    const float dAlpha = 1.0f * e1y * invDetA;
+    const float dBeta = -1.0f * e0y * invDetA;
+
+	float alpha; float beta; float gamma;
+    for (int y = ymin; y <= ymax; y++) {
+        alpha = ((xmin - x2) * e1y - (y - y2) * e1x) * invDetA;
+        beta = (e0x * (y - y2) - (xmin - x2) * e0y) * invDetA;
+
+        for (int x = xmin; x <= xmax; x++) {
+            gamma = 1 - alpha - beta;
+            if (alpha >= 0 && beta >= 0 && gamma >= 0) {
+                float z = z0 * alpha + z1 * beta + z2 * gamma;
+                float depth = FR_SampleDepth(depth_buffer, canvas_w, canvas_h, x, y);
+                if (z > depth) {
+                    float z = z0 * alpha + z1 * beta + z2 * gamma;
+                    float depth = FR_SampleDepth(depth_buffer, canvas_w, canvas_h, x, y);
+                    if (z > depth) {
+                        FR_SetDepth(depth_buffer, canvas_w, canvas_h, x, y, z);
+                    }
+                }
+            }
+            alpha += dAlpha;
+            beta  += dBeta;
+        }
+    }
+}
+
+
 int FR_ClipPolygon(const float *in, int nInput, float *out, int valuesPerVertex, float nx, float ny, float nz, float px, float py, float pz) {
-    vec3 normal = { nx, ny, nz };
-    vec3 planePoint = { px, py, pz };
-	float d = -vec3dot(normal, planePoint);
+	float d = -(nx * px + ny * py + nz * pz);
 
 	int nOutput = 0;
 	for (int i = 0; i < nInput; i++) {
@@ -710,8 +502,8 @@ int FR_ClipPolygon(const float *in, int nInput, float *out, int valuesPerVertex,
     	// Modulo so that the edge can wrap around the input array
     	const float *b = in + ((i + 1) % nInput) * valuesPerVertex;
 
-    	float distA = normal.x * a[0] + normal.y * a[1] + normal.z * a[2] + d;
-    	float distB = normal.x * b[0] + normal.y * b[1] + normal.z * b[2] + d;
+    	float distA = nx * a[0] + ny * a[1] + nz * a[2] + d;
+    	float distB = nx * b[0] + ny * b[1] + nz * b[2] + d;
 
     	if (distA >= 0.0f) {
         	// Vertex a is on the "in" side of the plane so it's copied to output
