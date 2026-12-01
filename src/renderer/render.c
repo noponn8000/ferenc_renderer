@@ -635,31 +635,46 @@ void FR_DrawTriangle3DFS(uint32_t* pixels, float* depth_buffer, uint16_t canvas_
     if (xmax > canvas_w - 1) xmax = canvas_w - 1;
     if (ymax > canvas_h - 1) ymax = canvas_h - 1;
 
-    vec2 m01 = { y0 - y1, x1 - x0 };
-    vec2 m12 = { y1 - y2, x2 - x1 };
-    vec2 m20 = { y2 - y0, x0 - x2 };
+	// When solving the system of linear equations for barycentric coordinates
+	// You can find a solution to the equation At = p where p is the point (x - x2, y - y2)
+	// (x, y) is the point that we are currently rasterizing
+	// t is the vector (alpha, beta) and A is the matrix [ v0 - v2; v1 - v2 ]
+	// where v0, v1, v2 are vertices of the triangle (and the differences are naturally the edges of the triangle)
+	// Cramer's rule then gives that the solutions alpha and beta are det(A_i)/det(A)
+	// And this denominator is precisely det(A).
+	const float detA = ((x0 - x2) * (y1 - y2) - (x1 - x2) * (y0 - y2));
+	// If the determinant is zero then the equation doesn't have a solution
+    if (detA == 0.0f) return;
 
-    float alphaden = (m12.x * x0 + m12.y * y0 + x1 * y2 - x2 * y1);
-    float betaden  = (m20.x * x1 + m20.y * y1 + x2 * y0 - x0 * y2);
-    float gammaden = (m01.x * x2 + m01.y * y2 + x0 * y1 - x1 * y0);
+	const float invDetA = 1.0f/detA;
 
-    if (alphaden == 0.0f) return;
+	// We can bring the constants outside the loop. Those are the edge vectors v0 - v2 = e0 and v1 - v2 = e1
+	const float e0x = x0 - x2;
+	const float e0y = y0 - y2;
+	const float e1x = x1 - x2;
+	const float e1y = y1 - y2;
 
-    float alpha = (m12.x * xmin + m12.y * ymin + x1 * y2 - x2 * y1) / alphaden;
-    float beta  = (m20.x * xmin + m20.y * ymin + x2 * y0 - x0 * y2) / betaden;
-    float gamma = (m01.x * xmin + m01.y * ymin + x0 * y1 - x1 * y0) / gammaden;
+	// So then we have the following expressions:
+    // alpha = det(A_alpha)/det(A) = [ (x - x2) * e1y - (y - y2) * e1x ] * invDetA
+    // beta = det(A_beta)/det(A) = [ e0x * (y - y2) - (x - x2) * e0y ] * invDetA
+    // We notice that in each row, the value of the alpha only changes by 1 * e1y * invDetA
+    // and beta by -1 * e0y * invDetA, so we can also bring those out of the loop.
+    // This could in principle be done for the columns as well, but that means more accumulated FP error
+    // So out of caution I refrain from that here.
+    const float dAlpha = 1.0f * e1y * invDetA;
+    const float dBeta = -1.0f * e0y * invDetA;
 
-    float dxalpha = m12.x / alphaden, dyalpha = m12.y / alphaden;
-    float dxbeta  = m20.x / betaden,  dybeta  = m20.y / betaden;
-    float dxgamma = m01.x / gammaden, dygamma = m01.y / gammaden;
-
-    float iw0 = 1.0f / w0, iw1 = 1.0f / w1, iw2 = 1.0f / w2;
+    const float iw0 = 1.0f / w0, iw1 = 1.0f / w1, iw2 = 1.0f / w2;
 
     float in[FR_MAX_INTERPOLANTS];
 
+	float alpha; float beta; float gamma;
     for (int y = ymin; y <= ymax; y++) {
-        float alpharow = alpha, betarow = beta, gammarow = gamma;
+        alpha = ((xmin - x2) * e1y - (y - y2) * e1x) * invDetA;
+        beta = (e0x * (y - y2) - (xmin - x2) * e0y) * invDetA;
+
         for (int x = xmin; x <= xmax; x++) {
+            gamma = 1 - alpha - beta;
             if (alpha >= 0 && beta >= 0 && gamma >= 0) {
                 float z = z0 * alpha + z1 * beta + z2 * gamma;
                 float depth = FR_SampleDepth(depth_buffer, canvas_w, canvas_h, x, y);
@@ -677,13 +692,9 @@ void FR_DrawTriangle3DFS(uint32_t* pixels, float* depth_buffer, uint16_t canvas_
                     FR_SetDepth(depth_buffer, canvas_w, canvas_h, x, y, z);
                 }
             }
-            alpha += dxalpha;
-            beta  += dxbeta;
-            gamma += dxgamma;
+            alpha += dAlpha;
+            beta  += dBeta;
         }
-        alpha = alpharow + dyalpha;
-        beta  = betarow  + dybeta;
-        gamma = gammarow + dygamma;
     }
 }
 

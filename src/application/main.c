@@ -26,14 +26,16 @@ float 		 *sb;
 SDL_AudioDeviceID dev;
 bool running = true;
 
-// Data
-uint32_t* cube_tex;
-uint16_t cube_tex_width;
-uint16_t cube_tex_height;
+#define MESH_LIBRARY_SIZE 5
+Mesh meshLibrary[MESH_LIBRARY_SIZE];
 
-#define N_MESHES 3
+#define N_MESHES 2
 #define NVERTEXDATA 6
-Mesh meshes[N_MESHES];
+size_t meshIndices[N_MESHES] = {
+    0,
+    MESH_LIBRARY_SIZE - 1,
+};
+
 BlinnPhongMaterial materials[N_MESHES] = {
 	{
     	// Albedo
@@ -51,34 +53,24 @@ BlinnPhongMaterial materials[N_MESHES] = {
     	{ 0.9, 0.9, 0.9 },
     	2.0,
     	0.05
-	},
-	{
-    	{ 0.71, 0.18, 0.18 },
-    	{ 0.9, 0.9, 0.9 },
-    	16.0,
-    	0.05
 	}
 };
 
 mat4 meshTransforms[N_MESHES] = {
+    // thing
     {
-		0.5, 0, 0, 2,
-		0, 0.5, 0, 0,
-		0, 0, 0.5, 2,
-		0, 0, 0,   1
+		1, 0, 0, 0,
+		0, 1, 0, 0,
+		0, 0, 1, 0,
+		0, 0, 0, 1
     },
+    // floor
     {
-		8.0, 0, 0,  0.0,
-		0, 2.0, 0, -3.0,
-		0, 0, 8.0,  0.0,
+		1.0, 0, 0,  0.0,
+		0, 1.0, 0, -3.5,
+		0, 0, 1.0,  0.0,
 		0, 0, 0,    1.0
-    },
-    {
-		2.0, 0, 0, -2,
-		0, 2.0, 0, 0,
-		0, 0, 2.0, -2,
-		0, 0, 0,   1
-    },
+    }
 };
 
 // For rotating objects periodically
@@ -90,7 +82,10 @@ bool perspective = true;
 bool drawWireframe = false;
 bool drawNormals = false;
 bool drawShadows = false;
+// Cull front faces for shadow mapping?
 bool cullFront = false;
+// Cull back faces
+bool cullBack = false;
 
 float lightRadius;
 
@@ -109,14 +104,16 @@ const float MOUSE_SENSITIVITY = 3.5;
 const float MAX_PITCH = 1.2;
 const float NORMAL_LENGTH = 0.5;
 
+const uint32_t clearColor = 0xFF1C1C1C;
+
 // Orthographic view volume
 // Assuming the view volume looks at the negative z-axis, with the up-direction being the positive y-axis
-float l = -0.8f;
-float r =  0.8f;
-float b = -0.8f;
-float t =  0.8f;
-float n =  -1.0f;
-float f = -100.0f;
+float left = -0.8f;
+float right =  0.8f;
+float bottom = -0.8f;
+float top =  0.8f;
+float near =  -1.0f;
+float far = -30.0f;
 
 // Scale factor canvas size -> window size
 #define WINDOW_SCALE_FACTOR 1
@@ -182,7 +179,7 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
 }
 
 float MyPreFrame(void* self) {
-    memset(fb, 0xFF282828, CANVAS_WIDTH * CANVAS_HEIGHT * sizeof(uint32_t)); // Clear framebuffer
+    for (int i = 0; i < CANVAS_WIDTH * CANVAS_HEIGHT; i++) fb[i] = clearColor;
 
 	const float cospitch = cosf(pitch);
 	const float sinpitch = sinf(pitch);
@@ -208,9 +205,9 @@ float MyPreFrame(void* self) {
 	// Viewport matrix
 	const mat4 m_vp = mat4viewport(CANVAS_WIDTH, CANVAS_HEIGHT);
 	// Orthographic projection matrix
-	const mat4 m_orth = mat4orthographic(l, r, b, t, n, f);
+	const mat4 m_orth = mat4orthographic(left, right, bottom, top, near, far);
 	// Perspective matrix
-	const mat4 m_perspective = mat4perspective(n, f);
+	const mat4 m_perspective = mat4perspective(near, far);
 
 	mat4 m;
 	if (perspective) {
@@ -225,12 +222,12 @@ float MyPreFrame(void* self) {
 	const vec3 lightDirection = vec3dir((vec3) { 0.0f, 1.0f, 0.0f });
 	const vec3 lightPosition = vec3scale(lightDirection, lightRadius);
 	// Find a point on the near plane by going -n units away from the camera position in the direction of gaze
-	const vec3 nearPlanePoint = vec3add(e, vec3scale(g, -n));
+	const vec3 nearPlanePoint = vec3add(e, vec3scale(g, -near));
 
 	// Clear depth buffer
 	for (int i = 0; i < CANVAS_WIDTH * CANVAS_HEIGHT; i++) {
-    	db[i] = f;
-    	sb[i] = f;
+    	db[i] = far;
+    	sb[i] = far;
 	}
 
 	// Construct the projection matrix that renders depth from the light's POV
@@ -252,7 +249,7 @@ float MyPreFrame(void* self) {
 	// Shadow map loop
 	if (drawShadows) {
     	for (int mi = 0; mi < N_MESHES; mi++) {
-        	Mesh mesh = meshes[mi];
+        	Mesh mesh = meshLibrary[meshIndices[mi]];
         	mat4 m_model = meshTransforms[mi];
             for (size_t i = 0; i + 2 < arr_len(mesh.tris); i += 3) {
                 uint32_t i0 = mesh.tris[i], i1 = mesh.tris[i + 1], i2 = mesh.tris[i + 2];
@@ -288,7 +285,7 @@ float MyPreFrame(void* self) {
 	}
 
 	for (int mi = 0; mi < N_MESHES; mi++) {
-    	Mesh mesh = meshes[mi];
+    	Mesh mesh = meshLibrary[meshIndices[mi]];
     	mat4 m_model = meshTransforms[mi];
 		BlinnPhongMaterial material = materials[mi];
 
@@ -309,15 +306,16 @@ float MyPreFrame(void* self) {
             q = mat4vec4mul(m_model, q);
             r = mat4vec4mul(m_model, r);
 
-            vec3 faceNormal = vec3cross(
-                vec3sub((vec3) { vec3dc(q) }, (vec3) { vec3dc(p) }), vec3sub((vec3) { vec3dc(r) }, (vec3) { vec3dc(p) })
-            );
-            vec3 toCamera = vec3sub(e, (vec3) { vec3dc(p) });
-            // Cull back - skip this triangle if it faces away from the camera
-            if (vec3dot(faceNormal, toCamera) <= 0.0f) {
-				continue;
-            }
-
+			if (cullBack) {
+                vec3 faceNormal = vec3cross(
+                    vec3sub((vec3) { vec3dc(q) }, (vec3) { vec3dc(p) }), vec3sub((vec3) { vec3dc(r) }, (vec3) { vec3dc(p) })
+                );
+                vec3 toCamera = vec3sub(e, (vec3) { vec3dc(p) });
+                // Cull back - skip this triangle if it faces away from the camera
+                if (vec3dot(faceNormal, toCamera) <= 0.0f) {
+    				continue;
+                }
+			}
 
 			// Get the normals and normalize them
             vec4 n0 = vec4dir(mat4vec4mul(m_model, (vec4){ vec3dc(mesh.normals[mesh.tri_normals[i]]), 0.0f }));
@@ -460,6 +458,12 @@ void MyPostFrame(void* self, RenderContext rctx, AudioContext actx) {
                 drawShadows = !drawShadows;
             } else if (engine->input.events[i].key == 'f') {
                 cullFront = !cullFront;
+            } else if (engine->input.events[i].key == 'b') {
+                cullBack = !cullBack;
+            } else if (engine->input.events[i].key == 'a') {
+                meshIndices[0] = (meshIndices[0] - 1) % (MESH_LIBRARY_SIZE - 1);
+            } else if (engine->input.events[i].key == 'e') {
+                meshIndices[0] = (meshIndices[0] + 1) % (MESH_LIBRARY_SIZE - 1);
             }
         }
     }
@@ -519,38 +523,43 @@ int main(void) {
     Engine engine = FE_InitEngine(MyPreFrame, MyPostFrame);
     RenderContext rctx = { fb, CANVAS_WIDTH, CANVAS_HEIGHT };
 
-	FILE* texFile = fopen("res/cube.ppm", "r");
-	if (texFile == NULL) {
-    	exit(1);
-	}
-    cube_tex = readPPM(texFile, &cube_tex_width, &cube_tex_height);
-    printf("Texture dims: %u, %u\n", cube_tex_width, cube_tex_height);
-    if (cube_tex == NULL) {
-        exit(1);
-    }
-
 	FILE *file = fopen("res/cow.obj", "r");
 	if (file == NULL) {
     	exit(1);
 	}
-	meshes[0] = FO_LoadObj(file);
+	meshLibrary[0] = FO_LoadObj(file);
 	fclose(file);
 
-	file = fopen("res/floor.obj", "r");
-	meshes[1] = FO_LoadObj(file);
-	fclose(file);
-
-	file = fopen("res/stanford-bunny.obj", "r");
+	file = fopen("res/monkey.obj", "r");
 	if (file == NULL) {
     	exit(1);
 	}
-	meshes[2] = FO_LoadObj(file);
+	meshLibrary[1] = FO_LoadObj(file);
 	fclose(file);
 
-    vec3 v_min = { -f, -f, -f };
-    vec3 v_max = { f, f, f };
+	file = fopen("res/teapot.obj", "r");
+	if (file == NULL) {
+    	exit(1);
+	}
+	meshLibrary[2] = FO_LoadObj(file);
+	fclose(file);
+
+	file = fopen("res/horse.obj", "r");
+	if (file == NULL) {
+    	exit(1);
+	}
+	meshLibrary[3] = FO_LoadObj(file);
+	fclose(file);
+
+	file = fopen("res/floor.obj", "r");
+	meshLibrary[4] = FO_LoadObj(file);
+	fclose(file);
+
+
+    vec3 v_min = { -far, -far, -far };
+    vec3 v_max = { far, far, far };
     for (size_t i = 0; i < N_MESHES; i++) {
-        Mesh mesh = meshes[i];
+        Mesh mesh = meshLibrary[meshIndices[i]];
         for (size_t j = 0; j < arr_len(mesh.vertices); j++) {
 			vec4 v = mat4vec4mul(meshTransforms[i], (vec4) { vec3dc(mesh.vertices[j]), 1.0f });
 			v_min.x = fminf(v_min.x, v.x);
@@ -562,7 +571,6 @@ int main(void) {
         }
     }
     lightRadius = vec3norm(vec3sub(v_max, v_min)) / 2.0f;
-    printf("%f\n", lightRadius);
 
     while (running) {
         FE_Loop(&engine, rctx, (AudioContext) {0});
@@ -574,6 +582,5 @@ int main(void) {
     free(fb);
     free(db);
     free(sb);
-    free(cube_tex);
     return 0;
 }

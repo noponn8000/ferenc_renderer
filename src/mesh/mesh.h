@@ -17,6 +17,8 @@ typedef struct {
 	uint32_t* texture;
 } Mesh;
 
+void FM_FreeMesh(Mesh mesh);
+
 typedef struct {
     vec3 albedo;
     vec3 specular;

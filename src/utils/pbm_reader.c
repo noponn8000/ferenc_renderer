@@ -46,9 +46,7 @@ bool parseNetPBMHeader(char* buffer, int n_bytes, int* x, int* y, int* bodyStart
     for (; buffer[start + i] != '\n' && start +i < n_bytes; i++) {
         digitBuffer[i] = buffer[start + i];
     }
-    int maxValue = atoi(digitBuffer);
 
-    printf("Max color value: %d\n", maxValue);
     start += i + 1;
 
     // No body - invalid
