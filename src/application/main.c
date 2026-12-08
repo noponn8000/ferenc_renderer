@@ -43,7 +43,8 @@ static const char* texPaths[] = {
     "res/wall-specular.ppm",
     "res/wall-displacement.ppm",
     "res/brickwall-diffuse.ppm",
-    "res/brickwall-normal.ppm"
+    "res/brickwall-normal.ppm",
+    "res/brickwall-displacement.ppm",
 };
 
 #define N_MATERIALS 3
@@ -58,8 +59,9 @@ static const BlinnPhongMaterial materials[N_MATERIALS] = {
 	{
     	.albedo_tex_index = 6,
     	.normal_tex_index = 7,
+    	.displacement_tex_index = 8,
     	.albedo = { 0.86, 0.32, 0.22 },
-    	.specular = { 0.6, 0.6, 0.6 },
+    	.specular = { 0.1, 0.1, 0.1 },
     	.shininess = 32.0,
     	.ambient = 0.10
     	
@@ -79,7 +81,7 @@ static const BlinnPhongMaterial materials[N_MATERIALS] = {
 #define N_MESHES 5
 Mesh meshes[N_MESHES];
 
-#define N_TEXTURES 7
+#define N_TEXTURES 8
 Texture textures[N_TEXTURES];
 
 #define N_MESH_INSTANCES 2
@@ -189,12 +191,27 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
     vec3 normal   = vec3dir((vec3){ in[3], in[4], in[5] });
     vec2 uv = { in[6], in[7] };
 
-    if (u->normalTexture.pixels) {
-        // Apply Gram-Schmidt to make orthonormal basis
-        vec3 T = vec3dir((vec3){ in[8], in[9], in[10] });
-        T = vec3dir(vec3sub(T, vec3scale(normal, vec3dot(normal, T))));
-        vec3 B = vec3cross(normal, T);
+	vec3 T = { 0 };
+	vec3 B = { 0 };
 
+	if (u->normalTexture.pixels || u->displacementTexture.pixels) {
+        // Apply Gram-Schmidt to make orthonormal basis
+        T = vec3dir((vec3){ in[8], in[9], in[10] });
+        T = vec3dir(vec3sub(T, vec3scale(normal, vec3dot(normal, T))));
+        B = vec3cross(normal, T);
+	}
+
+	if (u->displacementTexture.pixels && u->heightScale > 0.0f) {
+        vec3 vw = vec3dir(vec3sub(u->eyePosition, worldPos));
+        vec3 viewTS = { vec3dot(vw, T), vec3dot(vw, B), vec3dot(vw, normal) };
+    	uint32_t color = FR_SampleNearest(u->displacementTexture.pixels, u->displacementTexture.w, u->displacementTexture.h, vec2dc(uv));
+
+        float height = (color & 0xFF) / 255.0f;
+        vec2 p = vec2scale((vec2) { vec2dc(viewTS) }, (height * u->heightScale));
+        uv = vec2sub(uv, p);
+	}
+
+    if (u->normalTexture.pixels) {
         uint32_t c = FR_SampleNearest(u->normalTexture.pixels, u->normalTexture.w, u->normalTexture.h, vec2dc(uv));
         float tx, ty, tz, a;
         FR_AGBR888ToFloatRGBA(c, &tx, &ty, &tz, &a);
@@ -225,15 +242,6 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
 
         lit /= 9.0;
     }
-
-	if (u->displacementTexture.pixels && u->heightScale < 0.0f) {
-        vec3 viewDir = vec3dir(vec3sub(u->eyePosition, worldPos));
-    	uint32_t color = FR_SampleNearest(u->displacementTexture.pixels, u->displacementTexture.w, u->displacementTexture.h, vec2dc(uv));
-
-        float height = (color & 0xFF) / 255.0f;
-        vec2 p = vec2scale((vec2) { vec2dc(viewDir) }, (height * u->heightScale)/viewDir.z);
-        uv = vec2sub(uv, p);
-	}
 
 	vec3 albedo = u->albedo; 
 	vec3 specular = u->specular;
@@ -331,7 +339,7 @@ float MyPreFrame(void* self) {
 		.shadowMap = sb,
 		.lightDirection = lightDirection,
 		.eyePosition = e,
-        .heightScale = 0.1f
+        .heightScale = 0.05f
 	};
 
 	// Shadow map loop

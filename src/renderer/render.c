@@ -355,8 +355,8 @@ uint32_t FR_BlendColor(uint32_t c0, uint32_t c1, uint32_t c2, float alpha, float
 }
 
 uint32_t FR_SampleNearest(uint32_t* tex, uint16_t tex_width, uint16_t tex_height, float u, float v) {
-    u = fmodf(u, 1.0f);
-    v = fmodf(v, 1.0f);
+    u -= floorf(u);
+    v -= floorf(v);
 
     uint16_t x = u * tex_width;
     uint16_t y = (1 - v) * tex_height;
