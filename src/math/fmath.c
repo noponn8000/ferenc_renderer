@@ -81,6 +81,14 @@ mat4 mat4mat4mul(mat4 a, mat4 b) {
     return r;
 }
 
+vec2 vec2sub(vec2 a, vec2 b) {
+    return (vec2) { a.x - b.x, a.y - b.y };
+}
+
+vec2 vec2scale(vec2 v, float s) {
+    return (vec2) { v.x * s, v.y * s };
+}
+
 float vec3dot(vec3 a, vec3 b) {
     return a.x * b.x + a.y * b.y + a.z * b.z;
 }

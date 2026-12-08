@@ -26,6 +26,7 @@ typedef struct {
     uint16_t albedo_tex_index;
     uint16_t normal_tex_index;
     uint16_t specular_tex_index;
+    uint16_t displacement_tex_index;
     // Default albedo
     vec3 albedo;
     vec3 specular;

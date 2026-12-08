@@ -40,7 +40,10 @@ static const char* texPaths[] = {
     "res/monkey.ppm",
     "res/wall-diffuse.ppm",
     "res/wall-normal.ppm",
-    "res/wall-specular.ppm"
+    "res/wall-specular.ppm",
+    "res/wall-displacement.ppm",
+    "res/brickwall-diffuse.ppm",
+    "res/brickwall-normal.ppm"
 };
 
 #define N_MATERIALS 3
@@ -53,9 +56,8 @@ static const BlinnPhongMaterial materials[N_MATERIALS] = {
     	
 	},
 	{
-    	.albedo_tex_index = 2,
-    	.normal_tex_index = 3,
-    	.specular_tex_index = 4,
+    	.albedo_tex_index = 6,
+    	.normal_tex_index = 7,
     	.albedo = { 0.86, 0.32, 0.22 },
     	.specular = { 0.6, 0.6, 0.6 },
     	.shininess = 32.0,
@@ -66,6 +68,7 @@ static const BlinnPhongMaterial materials[N_MATERIALS] = {
     	.albedo_tex_index = 2,
     	.normal_tex_index = 3,
     	.specular_tex_index = 4,
+    	.displacement_tex_index = 5,
     	.albedo = { 0.82, 0.19, 0.22 },
     	.specular = { 0.1, 0.1, 0.1 },
     	.shininess = 16.0,
@@ -76,7 +79,7 @@ static const BlinnPhongMaterial materials[N_MATERIALS] = {
 #define N_MESHES 5
 Mesh meshes[N_MESHES];
 
-#define N_TEXTURES 3
+#define N_TEXTURES 7
 Texture textures[N_TEXTURES];
 
 #define N_MESH_INSTANCES 2
@@ -89,7 +92,7 @@ size_t meshInstances[N_MESH_INSTANCES] = {
 };
 
 size_t meshMaterials[N_MESH_INSTANCES] = {
-    0, 1
+    0, 2
 };
 
 mat4 meshTransforms[N_MESH_INSTANCES] = {
@@ -168,13 +171,15 @@ typedef struct {
     Texture albedoTexture;
     Texture normalTexture;
     Texture specularTexture;
+    Texture displacementTexture;
     float shadowBias;
-	vec3 albedo;
-	vec3 specular;
-	vec3 lightDirection;
-	vec3 eyePosition;
-	float shininess;
-	float ambient;
+    float heightScale;
+    vec3 albedo;
+    vec3 specular;
+    vec3 lightDirection;
+    vec3 eyePosition;
+    float shininess;
+    float ambient;
 } BlinnPhongUniforms;
 
 uint32_t blinnPhongShader(const void* uniforms, const float* in) {
@@ -184,7 +189,7 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
     vec3 normal   = vec3dir((vec3){ in[3], in[4], in[5] });
     vec2 uv = { in[6], in[7] };
 
-    if (drawShadows && u->normalTexture.pixels) {
+    if (u->normalTexture.pixels) {
         // Apply Gram-Schmidt to make orthonormal basis
         vec3 T = vec3dir((vec3){ in[8], in[9], in[10] });
         T = vec3dir(vec3sub(T, vec3scale(normal, vec3dot(normal, T))));
@@ -221,6 +226,15 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
         lit /= 9.0;
     }
 
+	if (u->displacementTexture.pixels && u->heightScale < 0.0f) {
+        vec3 viewDir = vec3dir(vec3sub(u->eyePosition, worldPos));
+    	uint32_t color = FR_SampleNearest(u->displacementTexture.pixels, u->displacementTexture.w, u->displacementTexture.h, vec2dc(uv));
+
+        float height = (color & 0xFF) / 255.0f;
+        vec2 p = vec2scale((vec2) { vec2dc(viewDir) }, (height * u->heightScale)/viewDir.z);
+        uv = vec2sub(uv, p);
+	}
+
 	vec3 albedo = u->albedo; 
 	vec3 specular = u->specular;
 	// If we have an albedo texture, then sample it for the albedo
@@ -235,7 +249,7 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
 	if (u->specularTexture.pixels) {
     	uint32_t color = FR_SampleNearest(u->specularTexture.pixels, u->specularTexture.w, u->specularTexture.h, vec2dc(uv));
     	float alpha;
-    	FR_AGBR888ToFloatRGBA(color, &albedo.x, &albedo.y, &albedo.z, &alpha);
+    	FR_AGBR888ToFloatRGBA(color, &specular.x, &specular.y, &specular.z, &alpha);
 	}
 
     vec3 full = blinn_phong(worldPos, u->lightDirection, u->eyePosition,
@@ -317,6 +331,7 @@ float MyPreFrame(void* self) {
 		.shadowMap = sb,
 		.lightDirection = lightDirection,
 		.eyePosition = e,
+        .heightScale = 0.1f
 	};
 
 	// Shadow map loop
@@ -369,6 +384,7 @@ float MyPreFrame(void* self) {
 		uniforms.albedoTexture = material.albedo_tex_index != 0 ? textures[material.albedo_tex_index - 1] : (Texture) { 0 };
 		uniforms.normalTexture = material.normal_tex_index != 0 ? textures[material.normal_tex_index - 1] : (Texture) { 0 };
 		uniforms.specularTexture = material.specular_tex_index != 0 ? textures[material.specular_tex_index - 1] : (Texture) { 0 };
+		uniforms.displacementTexture = material.displacement_tex_index != 0 ? textures[material.displacement_tex_index - 1] : (Texture) { 0 };
 		uniforms.albedo = material.albedo;
 		uniforms.specular = material.specular;
 		uniforms.shininess = material.shininess;
