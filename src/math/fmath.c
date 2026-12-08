@@ -250,9 +250,10 @@ float lambertian(vec3 lightDirection, vec3 normal) {
 
 float specular(vec3 viewDirection, vec3 lightDirection, vec3 normal, float shininess) {
     vec3 halfway = vec3dir(vec3add(lightDirection, viewDirection));
-    float hdotl = clampf(vec3dot(normal, halfway), 0.0f, 1.0f);
+    float ndoth = clampf(vec3dot(normal, halfway), 0.0f, 1.0f);
+    if (ndoth <= 0.001) return 0.0f;
 
-    return powf(hdotl, shininess);
+    return powf(ndoth, shininess);
 }
 
 vec3 blinn_phong(vec3 fragmentPosition, vec3 lightDirection, vec3 eyePosition, vec3 normal, float shininess, float ambient, vec3 albedo, vec3 highlight) {
@@ -271,4 +272,28 @@ vec3 blinn_phong(vec3 fragmentPosition, vec3 lightDirection, vec3 eyePosition, v
 	color.z = clampf(color.z, 0.0f, 1.0f);
 
 	return color;
+}
+
+basis3 basis3norm(mat4 m) {
+    // Where do the "standard" basis vectors i^, j^ and k^ map to?
+    vec4 ahom = mat4vec4mul(m, (vec4) {1, 0, 0, 0});
+    vec4 bhom = mat4vec4mul(m, (vec4) {0, 1, 0, 0});
+    vec4 chom = mat4vec4mul(m, (vec4) {0, 0, 1, 0});
+
+    vec3 a = (vec3) { vec3dc(ahom) };
+    vec3 b = (vec3) { vec3dc(bhom) };
+    vec3 c = (vec3) { vec3dc(chom) };
+
+	basis3 normb;
+	normb.x = vec3cross(b, c);
+	normb.y = vec3cross(c, a);
+	normb.z = vec3cross(a, b);
+	normb.sign = vec3dot(a, normb.x) < 0.0f ? -1.0f : 1.0f;
+
+	return normb;
+}
+
+vec3 vec3normaltobasis(basis3 normb, vec3 n) {
+    vec3 r = vec3add(vec3add(vec3scale(normb.x, n.x), vec3scale(normb.y, n.y)), vec3scale(normb.z, n.z));
+    return vec3dir(vec3scale(r, normb.sign));
 }

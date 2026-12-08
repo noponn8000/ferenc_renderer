@@ -1,6 +1,7 @@
 #include "obj.h"
 #include <ctype.h>
 #include <utils/array.h>
+#include <utils/pbm_reader.h>
 
 static long objToArrayIndex(long i, size_t count) {
     // Obj positions are one-indexed !
@@ -26,6 +27,11 @@ Mesh FO_LoadObj(FILE* file) {
     		vec3 n; 
     		if (sscanf(line + 2, "%f %f %f", &n.x, &n.y, &n.z) == 3) {
         		arr_push(mesh.normals, n);
+    		}
+		} else if (line[0] == 'v' && line[1] == 't') {
+    		vec2 t; 
+    		if (sscanf(line + 2, "%f %f", &t.x, &t.y) == 2) {
+        		arr_push(mesh.uvs, t);
     		}
     	} else if (line[0] == 'f' && line[1] == ' ') {
 			// Face
@@ -75,9 +81,35 @@ Mesh FO_LoadObj(FILE* file) {
     			arr_push(mesh.tri_normals, n[0]);
     			arr_push(mesh.tri_normals, n[i]);
     			arr_push(mesh.tri_normals, n[i + 1]);
+
+    			arr_push(mesh.tri_uvs, t[0]);
+    			arr_push(mesh.tri_uvs, t[i]);
+    			arr_push(mesh.tri_uvs, t[i + 1]);
 			}
 		}
     }
 
 	return mesh;
+}
+
+Mesh FO_LoadMesh(const char* path) {
+    FILE* f = fopen(path, "r");
+    if (!f) { perror(path); exit(1); }
+    Mesh m = FO_LoadObj(f);
+    fclose(f);
+    return m;
+}
+
+Texture FO_LoadTexture(const char* path) {
+    if (!path) return (Texture) {0};
+
+    FILE* f = fopen(path, "r");
+    if (!f) { perror(path); exit(1); }
+    Texture t = {0};
+
+    t.pixels = readPPM(f, &t.w, &t.h);
+    fclose(f);
+    if (!t.pixels) { fprintf(stderr, "Failed to load PPM texture: %s\n", path); exit(1); }
+
+    return t;
 }

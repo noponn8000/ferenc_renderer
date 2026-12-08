@@ -28,6 +28,13 @@ void FR_AGBR8888ToRGBA(uint32_t agbr, uint8_t *r, uint8_t *g, uint8_t *b, uint8_
     *a = (agbr >> 24) & 0xFF;
 }
 
+void FR_AGBR888ToFloatRGBA(uint32_t agbr, float* r, float* g, float* b, float* a) {
+    *r = ( agbr        & 0xFF) / 255.0f;
+    *g = ((agbr >> 8)  & 0xFF) / 255.0f;
+    *b = ((agbr >> 16) & 0xFF) / 255.0f;
+    *a = ((agbr >> 24) & 0xFF) / 255.0f;
+}
+
 float FR_RGBAToLuminance(uint8_t r, uint8_t g, uint8_t b, uint8_t a) {
         float rf = (float) r / 255.0;
         float gf = (float) g / 255.0;
@@ -351,7 +358,7 @@ uint32_t FR_SampleNearest(uint32_t* tex, uint16_t tex_width, uint16_t tex_height
     if (u < 0.0 || u > 1.0 || v < 0.0 || v > 1.0) return 0;
 
     uint16_t x = u * tex_width;
-    uint16_t y = v * tex_height;
+    uint16_t y = (1 - v) * tex_height;
 
     return tex[y * tex_width + x];
 }

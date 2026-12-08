@@ -13,6 +13,8 @@
 #include <utils/pbm_reader.h>
 #include <utils/array.h>
 
+#define EPSILON 1e-9f
+
 // SDL state
 SDL_Window   *win;
 SDL_Renderer *ren;
@@ -26,37 +28,71 @@ float 		 *sb;
 SDL_AudioDeviceID dev;
 bool running = true;
 
-#define MESH_LIBRARY_SIZE 5
-Mesh meshLibrary[MESH_LIBRARY_SIZE];
-
-#define N_MESHES 2
-#define NVERTEXDATA 6
-size_t meshIndices[N_MESHES] = {
-    0,
-    MESH_LIBRARY_SIZE - 1,
+static const char* meshPaths[] = {
+    "res/cow.obj",
+    "res/monkey.obj",
+    "res/teapot.obj",
+    "res/horse.obj",
+    "res/floor.obj"
 };
 
-BlinnPhongMaterial materials[N_MESHES] = {
+static const char* texPaths[] = {
+    "res/monkey.ppm",
+    "res/wall-diffuse.ppm",
+    "res/wall-normal.ppm",
+    "res/wall-specular.ppm"
+};
+
+#define N_MATERIALS 3
+static const BlinnPhongMaterial materials[N_MATERIALS] = {
 	{
-    	// Albedo
-    	{ 0.38, 0.57, 0.92 },
-    	// Specular color
-    	{ 0.9, 0.9, 0.9 },
-    	// Shininess (phong exponent)
-    	8.0,
-    	// Ambient
-    	0.05
+    	.albedo = { 0.38, 0.57, 0.92 },
+    	.specular = { 0.9, 0.9, 0.9 },
+    	.shininess = 8.5,
+    	.ambient = 0.15
     	
 	},
 	{
-    	{ 0.32, 0.19, 0.72 },
-    	{ 0.9, 0.9, 0.9 },
-    	2.0,
-    	0.05
+    	.albedo_tex_index = 2,
+    	.normal_tex_index = 3,
+    	.specular_tex_index = 4,
+    	.albedo = { 0.86, 0.32, 0.22 },
+    	.specular = { 0.6, 0.6, 0.6 },
+    	.shininess = 32.0,
+    	.ambient = 0.10
+    	
+	},
+	{
+    	.albedo_tex_index = 2,
+    	.normal_tex_index = 3,
+    	.specular_tex_index = 4,
+    	.albedo = { 0.82, 0.19, 0.22 },
+    	.specular = { 0.1, 0.1, 0.1 },
+    	.shininess = 16.0,
+    	.ambient = 0.15
 	}
 };
 
-mat4 meshTransforms[N_MESHES] = {
+#define N_MESHES 5
+Mesh meshes[N_MESHES];
+
+#define N_TEXTURES 3
+Texture textures[N_TEXTURES];
+
+#define N_MESH_INSTANCES 2
+// Number of floats per vertex
+#define NVERTEXDATA 11
+
+size_t meshInstances[N_MESH_INSTANCES] = {
+    0,
+    N_MESHES - 1,
+};
+
+size_t meshMaterials[N_MESH_INSTANCES] = {
+    0, 1
+};
+
+mat4 meshTransforms[N_MESH_INSTANCES] = {
     // thing
     {
 		1, 0, 0, 0,
@@ -81,11 +117,11 @@ float theta;
 bool perspective = true;
 bool drawWireframe = false;
 bool drawNormals = false;
-bool drawShadows = false;
+bool drawShadows = true;
 // Cull front faces for shadow mapping?
-bool cullFront = false;
+bool cullFront = true;
 // Cull back faces
-bool cullBack = false;
+bool cullBack = true;
 
 float lightRadius;
 
@@ -116,12 +152,12 @@ float near =  -1.0f;
 float far = -30.0f;
 
 // Scale factor canvas size -> window size
-#define WINDOW_SCALE_FACTOR 1
-#define CANVAS_HEIGHT 1024
-#define CANVAS_WIDTH 1024
+#define WINDOW_SCALE_FACTOR 2
+#define CANVAS_HEIGHT 512
+#define CANVAS_WIDTH 512
 
-#define SHADOW_WIDTH 1024
-#define SHADOW_HEIGHT 1024
+#define SHADOW_WIDTH 512
+#define SHADOW_HEIGHT 512
 
 // 1/(2.2)
 #define INV_GAMMA 0.456
@@ -129,9 +165,12 @@ float far = -30.0f;
 typedef struct {
     mat4 lightProjection;
     const float* shadowMap;
+    Texture albedoTexture;
+    Texture normalTexture;
+    Texture specularTexture;
     float shadowBias;
 	vec3 albedo;
-	vec3 highlight;
+	vec3 specular;
 	vec3 lightDirection;
 	vec3 eyePosition;
 	float shininess;
@@ -143,6 +182,23 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
 
     vec3 worldPos = { in[0], in[1], in[2] };
     vec3 normal   = vec3dir((vec3){ in[3], in[4], in[5] });
+    vec2 uv = { in[6], in[7] };
+
+    if (drawShadows && u->normalTexture.pixels) {
+        // Apply Gram-Schmidt to make orthonormal basis
+        vec3 T = vec3dir((vec3){ in[8], in[9], in[10] });
+        T = vec3dir(vec3sub(T, vec3scale(normal, vec3dot(normal, T))));
+        vec3 B = vec3cross(normal, T);
+
+        uint32_t c = FR_SampleNearest(u->normalTexture.pixels, u->normalTexture.w, u->normalTexture.h, vec2dc(uv));
+        float tx, ty, tz, a;
+        FR_AGBR888ToFloatRGBA(c, &tx, &ty, &tz, &a);
+        tx = tx * 2.0f - 1.0f;
+        ty = ty * 2.0f - 1.0f;
+        tz = tz * 2.0f - 1.0f;
+
+        normal = vec3dir(vec3add(vec3add(vec3scale(T, tx), vec3scale(B, ty)), vec3scale(normal, tz)));
+    }
 
     float ndotl = vec3dot(normal, u->lightDirection);
 
@@ -165,9 +221,26 @@ uint32_t blinnPhongShader(const void* uniforms, const float* in) {
         lit /= 9.0;
     }
 
+	vec3 albedo = u->albedo; 
+	vec3 specular = u->specular;
+	// If we have an albedo texture, then sample it for the albedo
+	if (u->albedoTexture.pixels) {
+    	uint32_t color = FR_SampleNearest(u->albedoTexture.pixels, u->albedoTexture.w, u->albedoTexture.h, vec2dc(uv));
+    	// Useless...
+    	float alpha;
+    	FR_AGBR888ToFloatRGBA(color, &albedo.x, &albedo.y, &albedo.z, &alpha);
+	}
+
+	// Same for a specular texture
+	if (u->specularTexture.pixels) {
+    	uint32_t color = FR_SampleNearest(u->specularTexture.pixels, u->specularTexture.w, u->specularTexture.h, vec2dc(uv));
+    	float alpha;
+    	FR_AGBR888ToFloatRGBA(color, &albedo.x, &albedo.y, &albedo.z, &alpha);
+	}
+
     vec3 full = blinn_phong(worldPos, u->lightDirection, u->eyePosition,
-                               normal, u->shininess, u->ambient, u->albedo, u->highlight);
-    vec3 ambient = vec3scale(u->albedo, u->ambient);
+                               normal, u->shininess, u->ambient, albedo, specular);
+    vec3 ambient = vec3scale(albedo, u->ambient);
     vec3 rgb = vec3add(ambient, vec3scale(vec3sub(full, ambient), lit));
 
     return FR_RGBAToAGBR8888(
@@ -248,8 +321,8 @@ float MyPreFrame(void* self) {
 
 	// Shadow map loop
 	if (drawShadows) {
-    	for (int mi = 0; mi < N_MESHES; mi++) {
-        	Mesh mesh = meshLibrary[meshIndices[mi]];
+    	for (int mi = 0; mi < N_MESH_INSTANCES; mi++) {
+        	Mesh mesh = meshes[meshInstances[mi]];
         	mat4 m_model = meshTransforms[mi];
             for (size_t i = 0; i + 2 < arr_len(mesh.tris); i += 3) {
                 uint32_t i0 = mesh.tris[i], i1 = mesh.tris[i + 1], i2 = mesh.tris[i + 2];
@@ -284,13 +357,20 @@ float MyPreFrame(void* self) {
     	}
 	}
 
-	for (int mi = 0; mi < N_MESHES; mi++) {
-    	Mesh mesh = meshLibrary[meshIndices[mi]];
+	for (int mi = 0; mi < N_MESH_INSTANCES; mi++) {
+    	Mesh mesh = meshes[meshInstances[mi]];
     	mat4 m_model = meshTransforms[mi];
-		BlinnPhongMaterial material = materials[mi];
 
+		// Construct a normal basis from the model matrix
+    	basis3 normalBasis = basis3norm(m_model);
+
+		BlinnPhongMaterial material = materials[meshMaterials[mi]];
+
+		uniforms.albedoTexture = material.albedo_tex_index != 0 ? textures[material.albedo_tex_index - 1] : (Texture) { 0 };
+		uniforms.normalTexture = material.normal_tex_index != 0 ? textures[material.normal_tex_index - 1] : (Texture) { 0 };
+		uniforms.specularTexture = material.specular_tex_index != 0 ? textures[material.specular_tex_index - 1] : (Texture) { 0 };
 		uniforms.albedo = material.albedo;
-		uniforms.highlight = material.specular;
+		uniforms.specular = material.specular;
 		uniforms.shininess = material.shininess;
 		uniforms.ambient = material.ambient;
 
@@ -318,15 +398,44 @@ float MyPreFrame(void* self) {
 			}
 
 			// Get the normals and normalize them
-            vec4 n0 = vec4dir(mat4vec4mul(m_model, (vec4){ vec3dc(mesh.normals[mesh.tri_normals[i]]), 0.0f }));
-            vec4 n1 = vec4dir(mat4vec4mul(m_model, (vec4){ vec3dc(mesh.normals[mesh.tri_normals[i + 1]]), 0.0f }));
-            vec4 n2 = vec4dir(mat4vec4mul(m_model, (vec4){ vec3dc(mesh.normals[mesh.tri_normals[i + 2]]), 0.0f }));
+            vec3 n0 = vec3normaltobasis(normalBasis, mesh.normals[mesh.tri_normals[i]]);
+            vec3 n1 = vec3normaltobasis(normalBasis, mesh.normals[mesh.tri_normals[i + 1]]);
+            vec3 n2 = vec3normaltobasis(normalBasis, mesh.normals[mesh.tri_normals[i + 2]]);
+
+			size_t n_uvs = arr_len(mesh.uvs);
+            vec2 uv0 = mesh.tri_uvs[i] < n_uvs ? mesh.uvs[mesh.tri_uvs[i]] : (vec2) {0};
+            vec2 uv1 = mesh.tri_uvs[i + 1] < n_uvs ? mesh.uvs[mesh.tri_uvs[i + 1]] : (vec2) {0};
+            vec2 uv2 = mesh.tri_uvs[i + 2] < n_uvs ? mesh.uvs[mesh.tri_uvs[i + 2]] : (vec2) {0};
+
+            vec3 tangent = { 1, 0, 0 };
+            // If normal texture is defined
+            if (uniforms.normalTexture.pixels) {
+                vec3 e1 = { q.x - p.x, q.y - p.y, q.z - p.z };
+                vec3 e2 = { r.x - p.x, r.y - p.y, r.z - p.z };
+
+				// How much does u and v change along each edge?
+                float du1 = uv1.x - uv0.x;
+                float dv1 = uv1.y - uv0.y;
+                float du2 = uv2.x - uv0.x;
+                float dv2 = uv2.y - uv0.y;
+
+				// if the two texture-space vectors are linearly independent,
+				// they can be used to find a tangent vector
+                float det = du1 * dv2 - du2 * dv1;
+                if (fabsf(det) > EPSILON) {
+                    tangent = vec3dir(
+                        vec3scale(
+                            vec3sub(vec3scale(e1, dv2), vec3scale(e2, dv1)), 1.0f / det
+                        )
+                    );
+                }
+            }
 
             // Vertex data for the triangle
             float tri[3 * NVERTEXDATA] = {
-				p.x, p.y, p.z, n0.x, n0.y, n0.z,
-				q.x, q.y, q.z, n1.x, n1.y, n1.z,
-				r.x, r.y, r.z, n2.x, n2.y, n2.z,
+				vec3dc(p), vec3dc(n0), vec2dc(uv0), vec3dc(tangent),
+				vec3dc(q), vec3dc(n1), vec2dc(uv1), vec3dc(tangent),
+				vec3dc(r), vec3dc(n2), vec2dc(uv2), vec3dc(tangent)
             };
 
             float clipped[8 * NVERTEXDATA];
@@ -461,9 +570,9 @@ void MyPostFrame(void* self, RenderContext rctx, AudioContext actx) {
             } else if (engine->input.events[i].key == 'b') {
                 cullBack = !cullBack;
             } else if (engine->input.events[i].key == 'a') {
-                meshIndices[0] = (meshIndices[0] - 1) % (MESH_LIBRARY_SIZE - 1);
+                meshInstances[0] = (meshInstances[0] - 1) % (N_MESHES - 1);
             } else if (engine->input.events[i].key == 'e') {
-                meshIndices[0] = (meshIndices[0] + 1) % (MESH_LIBRARY_SIZE - 1);
+                meshInstances[0] = (meshInstances[0] + 1) % (N_MESHES - 1);
             }
         }
     }
@@ -523,43 +632,18 @@ int main(void) {
     Engine engine = FE_InitEngine(MyPreFrame, MyPostFrame);
     RenderContext rctx = { fb, CANVAS_WIDTH, CANVAS_HEIGHT };
 
-	FILE *file = fopen("res/cow.obj", "r");
-	if (file == NULL) {
-    	exit(1);
+	for (size_t i = 0; i < N_MESHES; i++) {
+    	meshes[i] = FO_LoadMesh(meshPaths[i]);
 	}
-	meshLibrary[0] = FO_LoadObj(file);
-	fclose(file);
 
-	file = fopen("res/monkey.obj", "r");
-	if (file == NULL) {
-    	exit(1);
+	for (size_t i = 0; i < N_TEXTURES; i++) {
+    	textures[i] = FO_LoadTexture(texPaths[i]);
 	}
-	meshLibrary[1] = FO_LoadObj(file);
-	fclose(file);
-
-	file = fopen("res/teapot.obj", "r");
-	if (file == NULL) {
-    	exit(1);
-	}
-	meshLibrary[2] = FO_LoadObj(file);
-	fclose(file);
-
-	file = fopen("res/horse.obj", "r");
-	if (file == NULL) {
-    	exit(1);
-	}
-	meshLibrary[3] = FO_LoadObj(file);
-	fclose(file);
-
-	file = fopen("res/floor.obj", "r");
-	meshLibrary[4] = FO_LoadObj(file);
-	fclose(file);
-
 
     vec3 v_min = { -far, -far, -far };
     vec3 v_max = { far, far, far };
-    for (size_t i = 0; i < N_MESHES; i++) {
-        Mesh mesh = meshLibrary[meshIndices[i]];
+    for (size_t i = 0; i < N_MESH_INSTANCES; i++) {
+        Mesh mesh = meshes[meshInstances[i]];
         for (size_t j = 0; j < arr_len(mesh.vertices); j++) {
 			vec4 v = mat4vec4mul(meshTransforms[i], (vec4) { vec3dc(mesh.vertices[j]), 1.0f });
 			v_min.x = fminf(v_min.x, v.x);

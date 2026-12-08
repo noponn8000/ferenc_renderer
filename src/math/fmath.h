@@ -37,6 +37,11 @@ typedef struct {
     float m; float n; float o; float p;
 } mat4;
 
+typedef struct {
+    vec3 x, y, z;
+    float sign;
+} basis3;
+
 mat2 mat2mat2mul(mat2 a, mat2 b);
 vec2 mat2vec2mul(mat2 a, vec2 v);
 mat2 mat2scale(mat2 a, float s);
@@ -89,7 +94,6 @@ mat4 mat4inv(mat4 a);
 
 float clampf(float x, float min, float max);
 
-
 mat4 mat4perspective(float n, float f);
 mat4 mat4camera(vec3 e, vec3 g, vec3 t);
 mat4 mat4orthographic(float l, float r, float b, float t, float n, float f);
@@ -98,6 +102,9 @@ mat4 mat4trans(vec3 trans);
 mat4 mat4homrotx(float theta);
 mat4 mat4homroty(float theta);
 mat4 mat4homrotz(float theta);
+
+basis3 basis3norm(mat4 m);
+vec3 vec3normaltobasis(basis3 normb, vec3 n);
 
 float lambertian(vec3 lightDirection, vec3 normal);
 float specular(vec3 viewDirection, vec3 lightDirection, vec3 normal, float shininess);
