@@ -1,20 +1,20 @@
 #include <math.h>
 
 #include <math/fmath.h>
-#include <utils/pbm_reader.h>
 #include <renderer/render.h>
+#include <utils/pbm_reader.h>
 
-#define WIDTH 512
-#define HEIGHT 512
+#define WIDTH 1200
+#define HEIGHT 900
 
-#define EPSILON 1e-6
+#define EPSILON 1e-3
 
 #define BG_COLOR 0xFFFBFBFB
 
-vec3 e = { 0 };
-vec3 g = { 0, 0, -1 };
-vec3 t = { 0, -1, 0 };
-float f = 1.5;
+vec3 e = {0};
+vec3 g = {0, 0, -1};
+vec3 t = {0, -1, 0};
+float f = 1.0;
 
 typedef struct {
   vec3 o;
@@ -24,30 +24,37 @@ typedef struct {
 typedef struct {
   vec3 c;
   float R;
-  vec3 color;
 } Sphere;
 
-vec3 light_position = { 1.0, 1.0, 0.0 };
+typedef struct {
+    vec3 n;
+    float D;
+} Plane;
 
-const Sphere spheres[] = {
-  (Sphere) {
-      .c = { 0, -0.5, -2 },
-      .R = 0.5,
-      .color = { 1.0, 0.0, 0.0 }
-  },
-  (Sphere) {
-      .c = { 0.4, 0.3, -1 },
-      .R = 0.25,
-      .color = { 0.0, 0.0, 1.0 }
-  },
-  (Sphere) {
-      .c = { -0.4, 0.3, -1 },
-      .R = 0.25,
-      .color = { 0.0, 1.0, 0.0 }
-  }
+typedef enum {
+    SPHERE,
+    PLANE,
+} PrimitiveType;
+
+typedef struct { 
+    PrimitiveType type;
+    vec3 albedo;
+    union {
+        Sphere sphere;
+        Plane plane;
+    };
+} Primitive;
+
+vec3 light_position = {1.0, 1.0, 0.0};
+
+const Primitive objects[] = {
+    (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {0.5, 0.35, -0.7}, .R = 0.25, }, .albedo = (vec3) { 1.0, 0.0, 0.0 } },
+    (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {-0.5, 0.35, -0.7}, .R = 0.25, }, .albedo = (vec3) { 0.0, 0.0, 1.0 } },
+    (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {0, 0, -2.0}, .R = 0.5, }, .albedo = (vec3) { 0.0, 0.5, 0.5 } },
+    (Primitive) { .type = PLANE, .plane = (Plane){ .n = { 0.0, 1.0, 0.0 }, .D = 0.8f, }, .albedo = (vec3) { 0.2, 0.8, 0.2 } },
 };
 
-bool ray_sphere(Ray ray, Sphere sphere, float* t) {
+bool ray_sphere(Ray ray, Sphere sphere, float *t) {
   vec3 oc = vec3sub(ray.o, sphere.c);
   float A = vec3dot(ray.d, ray.d);
   float B = 2 * vec3dot(ray.d, oc);
@@ -75,80 +82,129 @@ bool ray_sphere(Ray ray, Sphere sphere, float* t) {
   return false;
 }
 
+bool ray_plane(Ray ray, Plane plane, float *t) {
+    float d_dot_n = vec3dot(ray.d, plane.n);
+    if (fabsf(d_dot_n) < EPSILON) {
+    	return false;
+    }
+	*t = (-plane.D - vec3dot(ray.o, plane.n))/d_dot_n;
+
+	return *t > 0.0f;
+}
+
 uint32_t color_vec3toagbr(vec3 color) {
+    color.x = clampf(color.x, 0.0f, 1.0f);
+    color.y = clampf(color.y, 0.0f, 1.0f);
+    color.z = clampf(color.z, 0.0f, 1.0f);
   return FR_RGBAToAGBR8888(color.x * 255, color.y * 255, color.z * 255, 255);
 }
 
-void vec3_print(vec3 v) {
-  printf("{%f, %f, %f}\n", v.x, v.y, v.z);
-}
+void vec3_print(vec3 v) { printf("{%f, %f, %f}\n", v.x, v.y, v.z); }
 
-vec3 trace(Ray ray, int depth) {
-  for (size_t i = 0; i < sizeof(spheres)/sizeof(Sphere); i++) {
-      Sphere sphere = spheres[i];
-      float t;
-      if (ray_sphere(ray, sphere, &t)) {
-      		vec3 p = vec3add(ray.o, vec3scale(ray.d, t));
-                    vec3 light_dir = vec3dir(vec3sub(light_position, p));
-                    vec3 normal = vec3scale(vec3sub(p, sphere.c), 1.0f/sphere.R);
-      	vec3 color = blinn_phong(p, light_dir, e, normal, 32.0, 0.1, sphere.color, (vec3){ 0.9, 0.9, 0.9 });
+bool trace(Ray ray, int depth, vec3* result) {
+  float minT = INFINITY;
+  Primitive closestObject;
+  bool intersected = false;
 
-	if (depth >= 1) {
-  	vec3 reflected_dir = vec3sub(
-            ray.d,
-            vec3scale(normal, 2.0f * vec3dot(ray.d, normal))
-        );
-      	Ray reflectedRay = {
-        	.d = reflected_dir,
-        	.o = p
-      	};
-      	reflectedRay.o = vec3add(reflectedRay.o, vec3scale(reflectedRay.d, EPSILON));
-
-        	vec3 reflectedColor = trace(reflectedRay, depth - 1);
-        	return vec3add(
-          		vec3scale(reflectedColor, 0.95),
-          		vec3scale(color, 0.1)
-          	);
-	} else {
-  		return color;
-	}
-      }
+  for (size_t i = 0; i < sizeof(objects) / sizeof(Primitive); i++) {
+    Primitive obj = objects[i];
+    float t;
+    switch (obj.type) {
+        case SPHERE:
+            if (ray_sphere(ray, obj.sphere, &t) && t < minT) {
+                intersected = true;
+                minT = t;
+                closestObject = obj;
+            }
+            break;
+       	case PLANE:
+            if (ray_plane(ray, obj.plane, &t) && t < minT) {
+                intersected = true;
+                minT = t;
+                closestObject = obj;
+            }
+           	break;
+    }
   }
 
-return (vec3) { 1, 1, 1 };
+  if (intersected) {
+    vec3 p = vec3add(ray.o, vec3scale(ray.d, minT));
+    vec3 normal;
+
+    switch (closestObject.type) {
+        case SPHERE:
+            normal =
+                vec3scale(vec3sub(p, closestObject.sphere.c), 1.0f / closestObject.sphere.R);
+            break;
+        case PLANE:
+            normal = closestObject.plane.n;
+            break;
+    }
+
+    vec3 light_dir = vec3dir(vec3sub(light_position, p));
+
+	Ray shadowRay = { .o = vec3add(p, vec3scale(light_dir, EPSILON)), .d = light_dir };
+	vec3 _color;
+	if (trace(shadowRay, 0, &_color)) {
+    	*result = (vec3) { 0.1, 0.1, 0.1 };
+    	return true;
+	}
+    vec3 color = blinn_phong(p, light_dir, e, normal, 16, 0.1,
+                             closestObject.albedo, (vec3){0.9, 0.9, 0.9});
+
+    if (depth >= 1) {
+      vec3 reflected_dir =
+          vec3sub(ray.d, vec3scale(normal, 2.0f * vec3dot(ray.d, normal)));
+      Ray reflectedRay = {.d = reflected_dir, .o = p};
+      reflectedRay.o =
+          vec3add(reflectedRay.o, vec3scale(reflectedRay.d, EPSILON));
+
+      vec3 reflectedColor;
+      if (trace(reflectedRay, depth - 1, &reflectedColor)) {
+          float k = 0.35f;
+          *result = vec3add(vec3scale(reflectedColor, 1.0f - k), vec3scale(color, k));
+      } else {
+          *result = color;
+      }
+      return true;
+    } else {
+		*result = color;
+		return true;
+    }
+  }
+  return false;
 }
 
 int main(void) {
-    uint32_t* image = calloc(WIDTH * HEIGHT, sizeof(uint32_t));
+  uint32_t *image = calloc(WIDTH * HEIGHT, sizeof(uint32_t));
 
-    vec3 w = vec3scale(g, 1.0); 
-    vec3 u = vec3cross(t, w);
-    vec3 v = vec3cross(w, u);
+  vec3 w = vec3scale(g, 1.0);
+  vec3 u = vec3cross(t, w);
+  vec3 v = vec3cross(w, u);
 
+  for (int j = 0; j < HEIGHT; j++) {
+    for (int i = 0; i < WIDTH; i++) {
+      float x = ((float)(2 * i) / HEIGHT) - (float) WIDTH/HEIGHT;
+      float y = ((float)(2 * j) / HEIGHT) - 1.0f;
 
-    for (int i = 0; i < WIDTH * HEIGHT; i++) {
-        image[i] = BG_COLOR;
-    }
+      vec3 p = vec3add(e, vec3scale(w, f));
+      p = vec3add(p, vec3scale(u, x));
+      p = vec3add(p, vec3scale(v, y));
 
-    for (int j  = 0; j < HEIGHT; j++) {
-      for (int i = 0; i < WIDTH; i++) {
-        float x = ((float) (2 * i) / WIDTH) - 1.0f;
-        float y = ((float) (2 * j) / HEIGHT) - 1.0f;
+      vec3 d = vec3dir(vec3sub(p, e));
 
-        vec3 o = vec3add(e, vec3scale(w, f));
-        o = vec3add(o, vec3scale(u, x));
-        o = vec3add(o, vec3scale(v, y));
-
-        vec3 d = vec3dir(vec3sub(o, e));
-
-	Ray ray = { o, d }; 
-	vec3 color = trace(ray, 1);
-	FR_DrawPoint(image, WIDTH, HEIGHT, i, j, color_vec3toagbr(color));
+      Ray ray = {e, d};
+      vec3 color; 
+      if (trace(ray, 2, &color)) {
+          FR_DrawPoint(image, WIDTH, HEIGHT, i, j, color_vec3toagbr(color));
+      } else {
+          FR_DrawPoint(image, WIDTH, HEIGHT, i, j, BG_COLOR);
       }
     }
+  }
 
-    FILE* file = fopen("output/img.ppm", "w");
-    writePPM(file, image, WIDTH, HEIGHT);
-    fclose(file);
+  FILE *file = fopen("output/img.ppm", "w");
+  writePPM(file, image, WIDTH, HEIGHT);
+  fclose(file);
 }
 
