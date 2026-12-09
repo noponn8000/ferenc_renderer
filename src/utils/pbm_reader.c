@@ -1,4 +1,5 @@
 #include "pbm_reader.h"
+#include <renderer/render.h>
 
 #define BUFFER_SIZE 2048
 
@@ -156,3 +157,20 @@ bool* readPBM(FILE* file, uint16_t* width, uint16_t* height) {
     return tex;
 }
 
+void writePPM(FILE* file, uint32_t* pixels, uint16_t width, uint16_t height) {
+    	// Header
+    	fprintf(file, "P3\n");
+	fprintf(file, "%u %u\n", width, height);
+	fprintf(file, "255\n");
+
+	for (int j = 0; j < height; j++) {
+    		for (int i = 0; i < width; i++) {
+        		uint32_t color = pixels[width * j + i];
+        		uint8_t r, g, b, a;
+        		FR_AGBR8888ToRGBA(color, &r, &g, &b, &a);
+
+        		fprintf(file, "%u %u %u ", r, g, b);
+    		}
+    		fprintf(file, "\n");
+	}
+}

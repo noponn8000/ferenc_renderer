@@ -20,6 +20,7 @@ typedef struct {
 
 // Color
 uint32_t FR_RGBAToAGBR8888(uint8_t r, uint8_t g, uint8_t b, uint8_t a);
+void FR_AGBR8888ToRGBA(uint32_t agbr, uint8_t *r, uint8_t *g, uint8_t *b, uint8_t *a);
 void FR_AGBR888ToFloatRGBA(uint32_t agbr, float* r, float* g, float* b, float* a);
 
 // - - - - - -Utils

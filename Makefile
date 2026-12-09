@@ -2,7 +2,7 @@ CC      := gcc
 CFLAGS  := -Wextra -Ofast $(shell sdl2-config --cflags) -Isrc
 LDFLAGS := $(shell sdl2-config --libs) -lm
 
-TARGET  := build/program
+TARGET  := build/rasterizer
 
 SRC     := $(wildcard src/utils/*.c) \
            $(wildcard src/ui/*.c) \
