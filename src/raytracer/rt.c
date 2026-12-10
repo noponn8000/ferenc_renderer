@@ -4,10 +4,14 @@
 #include <renderer/render.h>
 #include <utils/pbm_reader.h>
 
-#define WIDTH 1200
-#define HEIGHT 900
+#define WIDTH 600
+#define HEIGHT 450
 
 #define EPSILON 1e-3
+
+#define N_SHADOW_RAYS 3
+#define N_REFLECTIONS 3
+#define N_RAYS_PER_PIXEL 8
 
 #define BG_COLOR 0xFFFBFBFB
 
@@ -45,7 +49,15 @@ typedef struct {
     };
 } Primitive;
 
-vec3 light_position = {1.0, 1.0, 0.0};
+typedef struct {
+	vec3 center;
+	float radius;
+} SphereLight;
+
+const SphereLight light = {
+	.center = {0.0, 3.0, -1.0},
+	.radius = 0.05f
+};
 
 const Primitive objects[] = {
     (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {0.5, 0.35, -0.7}, .R = 0.25, }, .albedo = (vec3) { 1.0, 0.0, 0.0 } },
@@ -53,6 +65,18 @@ const Primitive objects[] = {
     (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {0, 0, -2.0}, .R = 0.5, }, .albedo = (vec3) { 0.0, 0.5, 0.5 } },
     (Primitive) { .type = PLANE, .plane = (Plane){ .n = { 0.0, 1.0, 0.0 }, .D = 0.8f, }, .albedo = (vec3) { 0.2, 0.8, 0.2 } },
 };
+
+vec3 rand_sphere(vec3 center, float radius) {
+    float angle = (float) rand()/RAND_MAX * 2.0f * 3.141592;
+
+    vec3 d = {
+        cosf(angle),
+        -sinf(angle),
+        2.0f * (float)rand()/RAND_MAX - 1.0f,
+    };
+
+	return vec3add(center, vec3scale(d, radius));
+}
 
 bool ray_sphere(Ray ray, Sphere sphere, float *t) {
   vec3 oc = vec3sub(ray.o, sphere.c);
@@ -141,15 +165,21 @@ bool trace(Ray ray, int depth, vec3* result) {
             break;
     }
 
-    vec3 light_dir = vec3dir(vec3sub(light_position, p));
+	float lit = 0.0f;
+	for (int i = 0; i < N_SHADOW_RAYS; i++) {
+    	vec3 light_pos = rand_sphere(light.center, light.radius);
+        vec3 light_dir = vec3dir(vec3sub(light_pos, p));
 
-	Ray shadowRay = { .o = vec3add(p, vec3scale(light_dir, EPSILON)), .d = light_dir };
-	vec3 _color;
-	if (trace(shadowRay, 0, &_color)) {
-    	*result = (vec3) { 0.1, 0.1, 0.1 };
-    	return true;
+    	Ray shadowRay = { .o = vec3add(p, vec3scale(light_dir, EPSILON)), .d = light_dir };
+    	vec3 _color;
+    	if (!trace(shadowRay, 0, &_color)) {
+        	lit += 1.0f;
+    	}
 	}
-    vec3 color = blinn_phong(p, light_dir, e, normal, 16, 0.1,
+	lit = clampf(lit / N_SHADOW_RAYS, 0.15f, 1.0f);
+
+	vec3 light_center_dir = vec3dir(vec3sub(light.center, p));
+    vec3 color = blinn_phong(p, light_center_dir, e, normal, 16, 0.1,
                              closestObject.albedo, (vec3){0.9, 0.9, 0.9});
 
     if (depth >= 1) {
@@ -166,12 +196,16 @@ bool trace(Ray ray, int depth, vec3* result) {
       } else {
           *result = color;
       }
+
+      *result = vec3scale(*result, lit);
       return true;
     } else {
 		*result = color;
+      *result = vec3scale(*result, lit);
 		return true;
     }
   }
+  *result = (vec3) { 0.91, 0.91, 0.91 };
   return false;
 }
 
@@ -187,19 +221,26 @@ int main(void) {
       float x = ((float)(2 * i) / HEIGHT) - (float) WIDTH/HEIGHT;
       float y = ((float)(2 * j) / HEIGHT) - 1.0f;
 
-      vec3 p = vec3add(e, vec3scale(w, f));
-      p = vec3add(p, vec3scale(u, x));
-      p = vec3add(p, vec3scale(v, y));
-
-      vec3 d = vec3dir(vec3sub(p, e));
-
-      Ray ray = {e, d};
       vec3 color; 
-      if (trace(ray, 2, &color)) {
-          FR_DrawPoint(image, WIDTH, HEIGHT, i, j, color_vec3toagbr(color));
-      } else {
-          FR_DrawPoint(image, WIDTH, HEIGHT, i, j, BG_COLOR);
+      vec3 finalColor;
+      for (int k = 0; k < N_RAYS_PER_PIXEL; k++) {
+          float offset = (float) rand() / RAND_MAX - 0.5f;
+          x += offset * EPSILON;
+          y += offset * EPSILON;
+
+          vec3 p = vec3add(e, vec3scale(w, f));
+          p = vec3add(p, vec3scale(u, x));
+          p = vec3add(p, vec3scale(v, y));
+
+          vec3 d = vec3dir(vec3sub(p, e));
+
+          Ray ray = {e, d};
+          trace(ray, N_REFLECTIONS, &color);
+          finalColor = vec3add(finalColor, color);
       }
+
+      finalColor = vec3scale(finalColor, 1.0f/N_RAYS_PER_PIXEL);
+      FR_DrawPoint(image, WIDTH, HEIGHT, i, j, color_vec3toagbr(finalColor));
     }
   }
 
