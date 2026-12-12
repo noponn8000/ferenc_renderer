@@ -2,23 +2,29 @@
 
 #include <math/fmath.h>
 #include <renderer/render.h>
+#include <time.h>
 #include <utils/pbm_reader.h>
 
 #define WIDTH 600
 #define HEIGHT 450
 
-#define EPSILON 1e-3
+#define EPSILON 1e-6
 
-#define N_SHADOW_RAYS 3
-#define N_REFLECTIONS 3
-#define N_RAYS_PER_PIXEL 8
+#define N_SHADOW_RAYS 4
+#define N_REFLECTIONS 2
+#define N_RAYS_PER_PIXEL 4
 
-#define BG_COLOR 0xFFFBFBFB
+vec3 eyePosition = { 0, 0, -5 };
+vec3 gazeDirection = {0, 0, 1};
+vec3 upDirection = {0, -1, 0};
+float focalLength = 1.0;
 
-vec3 e = {0};
-vec3 g = {0, 0, -1};
-vec3 t = {0, -1, 0};
-float f = 1.0;
+typedef struct {
+    vec3 albedo;
+    vec3 specular;
+    float reflectivity;
+    float shininess;
+} Material;
 
 typedef struct {
   vec3 c;
@@ -37,7 +43,7 @@ typedef enum {
 
 typedef struct { 
     PrimitiveType type;
-    vec3 albedo;
+    Material material;
     union {
         Sphere sphere;
         Plane plane;
@@ -56,31 +62,52 @@ typedef struct {
   const Primitive* primitive;
 } Incidence;
 
-typedef struct {
-    bool incident;
-    vec3 color;
-} Trace;
-
 const Sphere light = {
-	.c = {0.0, 3.0, -1.0},
+	.c = {0.0, 7.0, -1.0},
 	.R = 0.05f
 };
 
-const Primitive objects[] = {
-    (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {0.5, 0.35, -0.7}, .R = 0.25, }, .albedo = (vec3) { 1.0, 0.0, 0.0 } },
-    (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {-0.5, 0.35, -0.7}, .R = 0.25, }, .albedo = (vec3) { 0.0, 0.0, 1.0 } },
-    (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {0, 0, -2.0}, .R = 0.5, }, .albedo = (vec3) { 0.0, 0.5, 0.5 } },
-    (Primitive) { .type = PLANE, .plane = (Plane){ .n = { 0.0, 1.0, 0.0 }, .D = 0.8f, }, .albedo = (vec3) { 0.2, 0.8, 0.2 } },
+const Material matRed = {
+	{ 0.9, 0.15, 0.12 },
+	{ 0.9, 0.7, 0.7 },
+	0.35f,
+	32.0f
+};
+const Material matBlue = {
+	{ 0.12, 0.35, 0.92 },
+	{ 0.9, 0.9, 0.9 },
+	0.15f,
+	16.0f
+};
+const Material matGreen = {
+	{ 0.22, 0.95, 0.12 },
+	{ 0.9, 0.9, 0.9 },
+	0.25f,
+	32.0f
+};
+const Material matCyan = {
+    { 0.0, 0.5, 0.5 },
+    { 0.9, 0.9, 0.9},
+	0.4f,
+	64.0f
 };
 
-vec3 rand_sphere(Sphere sphere) {
-    float angle = (float) rand()/RAND_MAX * 2.0f * 3.141592;
+const Primitive objects[] = {
+    (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {0.5, 0.35, -0.7}, .R = 0.25, }, .material = matRed },
+    (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {-0.5, 0.35, -0.7}, .R = 0.25, }, .material = matGreen},
+    (Primitive) { .type = SPHERE, .sphere = (Sphere){ .c = {0, 0, -2.0}, .R = 0.5, }, .material = matCyan },
+    (Primitive) { .type = PLANE, .plane = (Plane){ .n = { 0.0, 1.0, 0.0 }, .D = 0.8f, }, .material = matBlue},
+};
 
-    vec3 d = {
-        cosf(angle),
-        -sinf(angle),
-        2.0f * (float)rand()/RAND_MAX - 1.0f,
-    };
+static float frand() {
+    return (float) rand() / (float) RAND_MAX;
+}
+
+vec3 rand_sphere(Sphere sphere) {
+    float z = 2.0f * frand() - 1.0f;
+    float r = sqrtf(1.0f - z*z);
+    float a = 2.0f * (float)M_PI * frand();
+    vec3 d = { r*cosf(a), r*sinf(a), z };
 
     return vec3add(sphere.c, vec3scale(d, sphere.R));
 }
@@ -140,9 +167,17 @@ uint32_t color_vec3toagbr(vec3 color) {
   return FR_RGBAToAGBR8888(color.x * 255, color.y * 255, color.z * 255, 255);
 }
 
+vec3 color_linear_to_srgb(vec3 color) {
+    return (vec3) {
+		powf(color.x, 0.496),
+		powf(color.y, 0.496),
+		powf(color.z, 0.496),
+    };
+}
+
 void vec3_print(vec3 v) { printf("{%f, %f, %f}\n", v.x, v.y, v.z); }
 
-Trace trace(Ray ray, int depth) {
+bool intersectScene(Ray ray, Incidence* incidence) {
   bool intersected = false;
   Incidence closestIncidence = {
       .t = INFINITY
@@ -150,22 +185,30 @@ Trace trace(Ray ray, int depth) {
 
   for (size_t i = 0; i < sizeof(objects) / sizeof(Primitive); i++) {
     const Primitive* obj = &objects[i];
-    Incidence incidence = {0};
+    Incidence currentIncidence = {0};
     bool result;
     switch (obj->type) {
         case SPHERE:
-            result = ray_sphere(ray, obj, &incidence);
+            result = ray_sphere(ray, obj, &currentIncidence);
             break;
        	case PLANE:
-            result = ray_plane(ray, obj, &incidence); 
+            result = ray_plane(ray, obj, &currentIncidence); 
        	    break;
     }
     intersected = intersected || result;
-    closestIncidence = (result && incidence.t < closestIncidence.t) ? incidence : closestIncidence;
+    closestIncidence = (result && currentIncidence.t < closestIncidence.t) ? currentIncidence : closestIncidence;
   }
 
-  if (intersected) {
-      if (depth == -1) return (Trace) { true, (vec3) {0, 0, 0} };
+  if (intersected && incidence != NULL) {
+      *incidence = closestIncidence;
+  } 
+
+  return intersected;
+}
+
+vec3 trace(Ray ray, int depth) {
+  Incidence closestIncidence;
+  if (intersectScene(ray, &closestIncidence) ) {
     vec3 p = vec3add(ray.o, vec3scale(ray.d, closestIncidence.t));
 
 	float lit = 0.0f;
@@ -174,15 +217,15 @@ Trace trace(Ray ray, int depth) {
         vec3 light_dir = vec3dir(vec3sub(light_pos, p));
 
     	Ray shadowRay = { .o = vec3add(p, vec3scale(light_dir, EPSILON)), .d = light_dir };
-    	if (!trace(shadowRay, -1).incident) {
+    	if (!intersectScene(shadowRay, NULL)) {
         	lit += 1.0f;
     	}
     }
 	lit = clampf(lit / N_SHADOW_RAYS, 0.15f, 1.0f);
 
 	vec3 light_center_dir = vec3dir(vec3sub(light.c, p));
-    vec3 color = blinn_phong(p, light_center_dir, e, closestIncidence.n, 16, 0.1,
-                             closestIncidence.primitive->albedo, (vec3){0.9, 0.9, 0.9});
+    vec3 color = blinn_phong(p, light_center_dir, ray.o, closestIncidence.n, closestIncidence.primitive->material.shininess, 0.1,
+                             closestIncidence.primitive->material.albedo, closestIncidence.primitive->material.specular);
 
     if (depth >= 1) {
       vec3 reflected_dir =
@@ -191,52 +234,51 @@ Trace trace(Ray ray, int depth) {
       reflectedRay.o =
           vec3add(reflectedRay.o, vec3scale(reflectedRay.d, EPSILON));
 
-      vec3 reflectedColor = trace(reflectedRay, depth - 1).color;
-      float k = 0.35f;
-      vec3 result = vec3add(vec3scale(reflectedColor, 1.0f - k), vec3scale(color, k));
-
-      return (Trace) { true, vec3scale(result, lit) };
+      vec3 reflectedColor = trace(reflectedRay, depth - 1);
+      color = vec3scale(color, lit);
+      float k = closestIncidence.primitive->material.reflectivity;
+      return vec3add(vec3scale(reflectedColor, k), vec3scale(color, 1-k));
     } else {
-	return (Trace) { true, vec3scale(color, lit) };
+	return vec3scale(color, lit);
     }
   }
-  return  (Trace) { false, (vec3) { 0.91, 0.91, 0.91 } };
+  return  (vec3) { 0.21, 0.21, 0.71 } ;
 }
 
 
 int main(void) {
   uint32_t *image = calloc(WIDTH * HEIGHT, sizeof(uint32_t));
 
-  vec3 w = vec3scale(g, 1.0);
-  vec3 u = vec3cross(t, w);
+  vec3 w = vec3scale(gazeDirection, 1.0);
+  vec3 u = vec3cross(upDirection, w);
   vec3 v = vec3cross(w, u);
 
+  clock_t clocks = clock();
   for (int j = 0; j < HEIGHT; j++) {
     for (int i = 0; i < WIDTH; i++) {
-      float x = ((float)(2 * i) / HEIGHT) - (float) WIDTH/HEIGHT;
-      float y = ((float)(2 * j) / HEIGHT) - 1.0f;
-
       vec3 finalColor = {0};
       for (int k = 0; k < N_RAYS_PER_PIXEL; k++) {
-          float offset = (float) rand() / RAND_MAX - 0.5f;
-          x += offset * EPSILON;
-          y += offset * EPSILON;
+          float x = 2.0f * (i + frand()) / HEIGHT - (float)WIDTH / HEIGHT;
+          float y = 2.0f * (j + frand()) / HEIGHT - 1.0f;
 
-          vec3 p = vec3add(e, vec3scale(w, f));
+          vec3 p = vec3add(eyePosition, vec3scale(w, focalLength));
           p = vec3add(p, vec3scale(u, x));
           p = vec3add(p, vec3scale(v, y));
 
-          vec3 d = vec3dir(vec3sub(p, e));
+          vec3 d = vec3dir(vec3sub(p, eyePosition));
 
-          Ray ray = {e, d};
-          vec3 color = trace(ray, N_REFLECTIONS).color;
+          Ray ray = {eyePosition, d};
+          vec3 color = trace(ray, N_REFLECTIONS);
           finalColor = vec3add(finalColor, color);
       }
 
-      finalColor = vec3scale(finalColor, 1.0f/N_RAYS_PER_PIXEL);
+      finalColor = color_linear_to_srgb(vec3scale(finalColor, 1.0f/N_RAYS_PER_PIXEL));
       FR_DrawPoint(image, WIDTH, HEIGHT, i, j, color_vec3toagbr(finalColor));
     }
   }
+  clocks = clock() - clocks;
+  float cpu_millis = 1000.0f * ((float) clocks / CLOCKS_PER_SEC);
+  printf("Render at %dx%d resolution took %f ms to generate\n", WIDTH, HEIGHT, cpu_millis);
 
   FILE *file = fopen("output/img.ppm", "w");
   writePPM(file, image, WIDTH, HEIGHT);
